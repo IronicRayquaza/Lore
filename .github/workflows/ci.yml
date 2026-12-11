@@ -19,6 +19,8 @@ jobs:
         run: npm install -g @forge/cli
       - run: npx tsc --noEmit
       - run: npx eslint .
+      - name: Configure Forge settings
+        run: forge settings set usage-analytics false
       - name: Forge manifest lint
         run: forge lint --non-interactive
       - run: npm test
@@ -41,6 +43,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm install -g @forge/cli
+      - name: Configure Forge settings
+        run: forge settings set usage-analytics false
       - name: Deploy to development
         if: env.FORGE_EMAIL != '' && env.FORGE_API_TOKEN != ''
         run: forge deploy --non-interactive -e development
