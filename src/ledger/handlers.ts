@@ -9,7 +9,7 @@ const migrateQueue = new Queue({ key: 'migrate-queue' });
  * queue consumer (up to 900 s) rather than here (55 s limit).
  */
 export async function onInstall(): Promise<void> {
-  await migrateQueue.push({ action: 'install-or-upgrade' });
+  await migrateQueue.push({ action: 'install-or-upgrade' } as any);
 }
 
 /** Queue consumer that applies any pending schema migrations. */
