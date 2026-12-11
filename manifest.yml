@@ -33,7 +33,7 @@ modules:
   scheduledTrigger:
     - key: backfill-schedule
       function: ingest-backfill
-      interval: hour
+      cron: '0 * * * *'
 
   # Async queues keep slow work off the triggering call.
   consumer:
