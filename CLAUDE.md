@@ -22,11 +22,10 @@ Who I am: read CLAUDE.local.md ("I am Member A" or "I am Member B").
 ## When to update the board
 - Starting a task: set Status to "In progress".
 - Stuck: set "Blocked" and write the reason in Notes.
-- PR opened: set "In review" and put the PR link in Notes.
-- Merged to main: set "Done".
+- Pushed to main: set "Done" and put the commit link in Notes.
 After each change, add one Activity log row:
   Update = one line, Who = "Member X via Claude Code", Task ID = T##,
-  PR link = the PR URL if there is one.
+  PR link = the commit URL.
 
 ## Hard rules
 - Only edit Task board rows whose Owner is me or Both. Ask me first otherwise.
@@ -39,12 +38,13 @@ After each change, add one Activity log row:
 
 ## Git workflow
 - Before starting work, pull main.
-- Work on a branch named after the task (t08-extract). Never commit to main.
+- Commit straight to main: no task branches, no pull requests. Start each
+  commit message with the task ID ("T08: ..."). git pull --rebase first.
 - Stay inside my own folders (see CLAUDE.local.md). If a change needs
   manifest.yml, package.json or the other member's folders, ask me first and
-  keep it in its own small PR.
-- Open small PRs (at least one a day). When I open one, set the task to
-  "In review" with the PR link; when it merges, set "Done".
-- Test with forge tunnel; don't deploy to the shared dev site from a branch.
+  keep it in its own small commit.
+- Push small commits (at least one a day). When a task's work is on main,
+  set it to "Done" with the commit link.
+- Test with forge tunnel; only main is deployed to the shared dev site.
 - Before relying on another member's work, check the handoff table on the
   hub page and the task's "Depends on" field; if it isn't Done, use mocks.
