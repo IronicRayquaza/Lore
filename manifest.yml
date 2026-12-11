@@ -8,11 +8,6 @@
 # The llm module is deliberately absent until decision D4 is made.
 
 modules:
-  # M4 ledger storage (Forge SQL, Preview).
-  sql:
-    - key: main
-      engine: mysql
-
   # M1 ingest: product events that may contain decisions.
   trigger:
     - key: ingest-confluence
