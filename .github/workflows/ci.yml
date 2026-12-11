@@ -20,7 +20,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx eslint .
       - name: Forge manifest lint
-        run: forge lint
+        run: forge lint --non-interactive
       - run: npm test
 
   # Deploys main to the shared development environment.
