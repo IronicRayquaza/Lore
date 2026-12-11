@@ -88,7 +88,7 @@ permissions:
 
 app:
   runtime:
-    name: nodejs24.x
+    name: nodejs22.x
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/607b1e8b-fd51-4359-8a8d-f3226d31859a
