@@ -1,3 +1,6 @@
+# Forge CLI local state
+/.forge/
+
 # Dependencies and builds
 node_modules/
 dist/

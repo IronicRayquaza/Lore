@@ -1,0 +1,94 @@
+# Precedent - Forge app manifest.
+# Owner: Member A. Other members change it only through a small PR that
+# touches just their module's section (see the Notion hub page).
+#
+# T01 puts every permission-bearing module and every scope here on day one,
+# so later tasks don't force installs through a major-version re-approval.
+# Rovo modules (rovo:agent, rovo:skill, rovo:mcp + app.rovo) arrive with T06.
+# The llm module is deliberately absent until decision D4 is made.
+
+modules:
+  # M4 ledger storage (Forge SQL, Preview).
+  sql:
+    - key: main
+      engine: mysql
+
+  # M1 ingest: product events that may contain decisions.
+  trigger:
+    - key: ingest-confluence
+      function: ingest-event
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
+    # ignoreSelf is Jira-only: skip comments the app itself writes.
+    - key: ingest-jira
+      function: ingest-event
+      events:
+        - avi:jira:commented:issue
+      filter:
+        ignoreSelf: true
+    # M4 schema migrations run on install and on every major upgrade.
+    - key: ledger-install
+      function: enqueue-migrate
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+
+  # M1 backfill: walks one space and one project with cursors kept in KVS.
+  scheduledTrigger:
+    - key: backfill-schedule
+      function: ingest-backfill
+      interval: hour
+
+  # Async queues keep slow work off the triggering call.
+  consumer:
+    - key: ingest-consumer
+      queue: ingest-queue
+      function: ingest-process
+    - key: migrate-consumer
+      queue: migrate-queue
+      function: ledger-migrate
+
+  function:
+    - key: ingest-event
+      handler: ingest/handlers.onProductEvent
+    - key: ingest-backfill
+      handler: ingest/handlers.onBackfill
+    - key: ingest-process
+      handler: ingest/handlers.onIngestJob
+      timeoutSeconds: 900
+    - key: enqueue-migrate
+      handler: ledger/handlers.onInstall
+    - key: ledger-migrate
+      handler: ledger/handlers.onMigrate
+      timeoutSeconds: 900
+
+permissions:
+  scopes:
+    # Product events
+    - read:confluence-content.summary
+    - read:jira-work
+    # Product REST: page bodies, comments, draft-update comments (M2, M9)
+    - read:page:confluence
+    - read:comment:confluence
+    - write:comment:confluence
+    # Forge KVS (config, cursors, Teamwork Graph cache)
+    - storage:app
+    # Teamwork Graph (Preview): one scope per object a query touches,
+    # intermediate objects included. Missing scopes return empty results.
+    - read:graph:page:confluence
+    - read:graph:comment:confluence
+    - read:graph:space:confluence
+    - read:graph:issue:jira
+    - read:graph:issue-comment:jira
+    - read:graph:issue-remote-link:jira
+    - read:graph:project:jira
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/607b1e8b-fd51-4359-8a8d-f3226d31859a

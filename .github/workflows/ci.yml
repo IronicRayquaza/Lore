@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Forge CLI
+        run: npm install -g @forge/cli
+      - run: npx tsc --noEmit
+      - run: npx eslint .
+      - name: Forge manifest lint
+        run: forge lint
+      - run: npm test
+
+  # Deploys main to the shared development environment.
+  # Needs repo secrets FORGE_EMAIL and FORGE_API_TOKEN (a scoped token);
+  # the job is skipped until they exist.
+  deploy-dev:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install -g @forge/cli
+      - name: Deploy to development
+        if: env.FORGE_EMAIL != '' && env.FORGE_API_TOKEN != ''
+        run: forge deploy --non-interactive -e development
