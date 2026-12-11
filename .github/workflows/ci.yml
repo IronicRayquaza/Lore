@@ -8,6 +8,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,7 +24,10 @@ jobs:
       - run: npx eslint .
       - name: Configure Forge settings
         run: forge settings set usage-analytics false
+      # forge lint needs a Forge login; it runs once the repo secrets exist.
+      # (forge deploy also runs it, and it passes locally.)
       - name: Forge manifest lint
+        if: env.FORGE_EMAIL != '' && env.FORGE_API_TOKEN != ''
         run: forge lint --non-interactive
       - run: npm test
 
