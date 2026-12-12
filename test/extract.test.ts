@@ -1,0 +1,224 @@
+import { describe, expect, it, vi } from 'vitest';
+import expected from '../seed/expected.json';
+import story from '../seed/story.json';
+import { createBudget, settingsFromEnv, usageKey } from '../src/extract/budget';
+import {
+  EXTRACT_MODEL,
+  buildPrompt,
+  extractDecisions,
+  parseExtraction,
+  parseSignature,
+  quoteInText,
+  type LlmChat,
+} from '../src/extract/extract';
+import { mightContainDecision } from '../src/extract/prefilter';
+import { adfToText, storageToText } from '../src/extract/text';
+import type { SourceDocument } from '../src/ingest/fetch';
+
+// Renders a seed item the way seed/seed.ts writes it: text, then "Owner, date".
+function seedText(item: { text: string[]; owner: string; date: string }): string {
+  const when = new Date(`${item.date}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return [...item.text, `${item.owner}, ${when}`].join('\n');
+}
+
+const doc: SourceDocument = {
+  sourceAri: 'ari:cloud:confluence:c1:page/1',
+  containerAri: 'ari:cloud:confluence:c1:page/1',
+  kind: 'confluence-page',
+  version: 2,
+  url: 'https://x.atlassian.net/wiki/spaces/LUMENENG/pages/1',
+  title: 'ADR-001: Where we store user sessions',
+  text: [
+    'We need a place to keep user sessions now that we run more than one app server.',
+    'We will store user sessions in our main Postgres database, in a table called sessions.',
+    'Asha Rao, 14 September 2026',
+  ].join('\n'),
+  writtenAt: '2026-12-12T10:00:00.000Z',
+};
+
+describe('text cleaning', () => {
+  it('turns Confluence storage into lines of plain text', () => {
+    const storage =
+      '<h1>ADR</h1><p>We will use <strong>Postgres</strong>&nbsp;for sessions.</p><ac:structured-macro ac:name="info"><ac:parameter ac:name="title">x</ac:parameter><ac:rich-text-body><p>Note &amp; more</p></ac:rich-text-body></ac:structured-macro><p>Asha Rao, 14 September 2026</p>';
+    expect(storageToText(storage)).toBe('ADR\n\nWe will use Postgres for sessions.\n\nNote & more\n\nAsha Rao, 14 September 2026');
+  });
+
+  it('turns Jira ADF into plain text', () => {
+    const adf = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'We now use ' }, { type: 'text', text: 'Redis', marks: [{ type: 'strong' }] }, { type: 'text', text: '.' }] },
+        { type: 'paragraph', content: [{ type: 'mention', attrs: { text: '@Ben' } }, { type: 'hardBreak' }, { type: 'text', text: 'Ben Ortiz, 2 December 2026' }] },
+      ],
+    };
+    expect(adfToText(adf)).toBe('We now use Redis.\n@Ben\nBen Ortiz, 2 December 2026');
+  });
+});
+
+describe('prefilter', () => {
+  const items = story.items as Array<{ id: string; text: string[]; owner: string; date: string }>;
+  const labels = expected as Record<string, unknown>;
+
+  it('lets every seeded decision through', () => {
+    const missed = items.filter((i) => labels[i.id] !== null && !mightContainDecision(seedText(i))).map((i) => i.id);
+    expect(missed).toEqual([]);
+  });
+
+  it('drops some of the seeded non-decisions for free', () => {
+    const passed = items.filter((i) => labels[i.id] === null && mightContainDecision(seedText(i))).map((i) => i.id);
+    expect(passed.length).toBeLessThan(items.filter((i) => labels[i.id] === null).length);
+  });
+
+  it('drops text that is too short to hold a decision', () => {
+    expect(mightContainDecision('Thanks!')).toBe(false);
+    expect(mightContainDecision('Thanks Ben, that looks good to me. Nice work everyone today.')).toBe(false);
+  });
+});
+
+describe('signature line', () => {
+  it('reads owner and date from the closing line', () => {
+    expect(parseSignature(doc.text)).toEqual({ owner: 'Asha Rao', date: '2026-09-14' });
+    expect(parseSignature('We use Redis.\nBen Ortiz, 2 December 2026')).toEqual({ owner: 'Ben Ortiz', date: '2026-12-02' });
+    expect(parseSignature('No signature here.')).toBeNull();
+  });
+});
+
+describe('parseExtraction', () => {
+  const good = {
+    subject: 'Session Storage',
+    choice: 'Postgres',
+    rationale: 'Already run it.',
+    owner: 'Someone Else',
+    decidedAt: '2026-12-12',
+    quote: 'We will store user sessions in our main Postgres database, in a table called sessions.',
+    confidence: 0.9,
+  };
+
+  it('keeps valid decisions and prefers the signature for owner and date', () => {
+    const { decisions, dropped } = parseExtraction({ decisions: [good] }, doc);
+    expect(dropped).toEqual([]);
+    expect(decisions).toEqual([
+      expect.objectContaining({ subject: 'session storage', owner: 'Asha Rao', decidedAt: '2026-09-14', confidence: 0.9 }),
+    ]);
+  });
+
+  it('accepts arguments as a JSON string', () => {
+    expect(parseExtraction(JSON.stringify({ decisions: [good] }), doc).decisions).toHaveLength(1);
+  });
+
+  it('drops low confidence, and penalises a quote that is not in the text', () => {
+    const { decisions, dropped } = parseExtraction(
+      {
+        decisions: [
+          { ...good, confidence: 0.5 },
+          { ...good, choice: 'MySQL', quote: 'We will use MySQL.', confidence: 0.8 },
+          { ...good, choice: 'Made up', quote: 'Invented sentence.', confidence: 0.95 },
+        ],
+      },
+      doc,
+    );
+    expect(dropped.map((d) => d.choice)).toEqual(['Postgres', 'MySQL']);
+    expect(decisions).toEqual([expect.objectContaining({ choice: 'Made up', confidence: 0.7 })]);
+  });
+
+  it('matches quotes despite case, curly quotes and spacing', () => {
+    expect(quoteInText('we WILL store user sessions  in our main', doc.text)).toBe(true);
+    expect(quoteInText('“We will store user sessions”', doc.text)).toBe(true);
+  });
+
+  it('throws on output that is not a decisions list', () => {
+    expect(() => parseExtraction({ nope: true }, doc)).toThrow(/invalid/);
+  });
+});
+
+describe('extractDecisions', () => {
+  it('asks Haiku for a forced tool call and counts tokens', async () => {
+    const llm = vi.fn<LlmChat>().mockResolvedValue({
+      choices: [
+        {
+          finish_reason: 'tool_use',
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              {
+                id: 't1',
+                type: 'function',
+                index: 0,
+                function: {
+                  name: 'record_decisions',
+                  arguments: {
+                    decisions: [
+                      {
+                        subject: 'session storage',
+                        choice: 'Postgres',
+                        rationale: '',
+                        owner: null,
+                        decidedAt: null,
+                        quote: 'We will store user sessions in our main Postgres database',
+                        confidence: 0.92,
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { input_tokens: 900, output_tokens: 120, total_tokens: 1020 },
+    });
+    const result = await extractDecisions(doc, llm);
+    expect(result.tokens).toBe(1020);
+    expect(result.decisions).toHaveLength(1);
+    const prompt = llm.mock.calls[0][0];
+    expect(prompt.model).toBe(EXTRACT_MODEL);
+    expect(prompt.tool_choice).toEqual({ type: 'function', function: { name: 'record_decisions' } });
+    expect(prompt).not.toHaveProperty('temperature');
+  });
+
+  it('reports tokens when the model answers without the tool', async () => {
+    const llm = vi.fn<LlmChat>().mockResolvedValue({
+      choices: [{ finish_reason: 'end_turn', message: { role: 'assistant', content: 'Hello' } }],
+      usage: { total_tokens: 300 },
+    });
+    await expect(extractDecisions(doc, llm)).rejects.toMatchObject({ tokens: 300 });
+  });
+
+  it('puts the title and text in the prompt', () => {
+    const user = buildPrompt(doc).messages[1].content as string;
+    expect(user).toContain('Confluence page "ADR-001: Where we store user sessions"');
+    expect(user).toContain('<document>');
+  });
+});
+
+describe('budget', () => {
+  const store = () => {
+    const data = new Map<string, number>();
+    return { data, get: async (k: string) => data.get(k), set: async (k: string, v: number) => void data.set(k, v) };
+  };
+  const now = () => new Date('2026-12-12T08:00:00Z');
+
+  it('is off unless LLM_ENABLED is exactly "true"', () => {
+    expect(settingsFromEnv({}).enabled).toBe(false);
+    expect(settingsFromEnv({ LLM_ENABLED: 'yes' }).enabled).toBe(false);
+    expect(settingsFromEnv({ LLM_ENABLED: 'true', LLM_DAILY_TOKEN_CAP: '5000' })).toEqual({ enabled: true, dailyTokenCap: 5000 });
+    expect(settingsFromEnv({ LLM_DAILY_TOKEN_CAP: 'lots' }).dailyTokenCap).toBe(200_000);
+  });
+
+  it('blocks when disabled, then when the daily cap is used up', async () => {
+    const s = store();
+    expect(await createBudget({ enabled: false, dailyTokenCap: 1000 }, s, now).check()).toEqual({ ok: false, reason: 'llm-disabled' });
+    const budget = createBudget({ enabled: true, dailyTokenCap: 1000 }, s, now);
+    expect(await budget.check()).toEqual({ ok: true });
+    await budget.record(600);
+    await budget.record(500);
+    expect(s.data.get(usageKey(now()))).toBe(1100);
+    expect(await budget.check()).toEqual({ ok: false, reason: 'daily-cap-reached' });
+  });
+});
