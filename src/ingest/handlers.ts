@@ -1,6 +1,8 @@
 // M1 Ingest entry points (Member A). T01 wires these up; T07 fills them in.
 import { Queue } from '@forge/events';
 import type { AsyncEvent } from '@forge/events';
+import { forgeSql } from '../ledger/db';
+import { LedgerRepo } from '../ledger/repo';
 
 const ingestQueue = new Queue({ key: 'ingest-queue' });
 
@@ -14,9 +16,37 @@ export interface IngestJob {
  * Product event trigger: Confluence page created/updated, Jira comment
  * created or edited. Only enqueues; never does slow work here.
  */
-export async function onProductEvent(event: Record<string, unknown>): Promise<void> {
+export async function onProductEvent(
+  event: Record<string, unknown>,
+  context?: Record<string, unknown>,
+): Promise<void> {
   // T07: map the event to { sourceAri, version } and dedupe on sources(ari, version).
-  console.log('ingest: product event received', { eventType: event['eventType'] });
+  const eventType = String(event['eventType'] ?? 'unknown');
+  console.log('ingest: product event received', { eventType });
+  await probeSharedLedger(eventType, context);
+}
+
+/**
+ * TEMPORARY (shared-ledger test, 12 Dec; T07 removes it): writes one probe
+ * row per event and logs the row count. If a Jira event and a Confluence event
+ * see each other's rows, both products share one SQL database.
+ */
+async function probeSharedLedger(eventType: string, context?: Record<string, unknown>): Promise<void> {
+  try {
+    const repo = new LedgerRepo();
+    await repo.claimJob(`probe:${eventType}:${Date.now()}`, 0);
+    const rows = await forgeSql.select<{ source_ari: string }>(
+      "SELECT source_ari FROM jobs WHERE source_ari LIKE 'probe:%' ORDER BY created_at",
+    );
+    console.log('ledger probe', {
+      eventType,
+      installContext: context?.['installContext'],
+      installation: context?.['installation'],
+      probeRows: rows.map((r) => r.source_ari),
+    });
+  } catch (error) {
+    console.error('ledger probe failed', error);
+  }
 }
 
 /** Scheduled backfill over one space and one project (cursors in KVS). */

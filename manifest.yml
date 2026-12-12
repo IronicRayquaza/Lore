@@ -134,6 +134,14 @@ permissions:
     - read:graph:team:atlassian
 
 app:
+  # One installation per site across both products, so Jira comments and
+  # Confluence pages land in one ledger (Forge SQL is per installation).
+  # The required app can only change while the app has no installations.
+  compatibility:
+    confluence:
+      required: true
+    jira:
+      required: false
   # Required for apps with rovo:mcp. Tag: 8 characters at most.
   rovo:
     tag: decision
