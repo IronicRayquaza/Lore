@@ -12,17 +12,17 @@ const { MIGRATIONS, runMigrations } = await import('../src/ledger/migrations');
 
 describe('ledger migrations', () => {
   it('creates the six ledger tables', () => {
-    const tables = MIGRATIONS.map(([, ddl]) => /CREATE TABLE IF NOT EXISTS (\w+)/.exec(ddl)?.[1]);
+    const tables = MIGRATIONS.flatMap(([, ddl]) => /CREATE TABLE IF NOT EXISTS (\w+)/.exec(ddl)?.[1] ?? []);
     expect(tables).toEqual(['subjects', 'subject_aliases', 'decisions', 'sources', 'decision_edges', 'jobs']);
   });
 
-  it('has unique, ordered names and one re-runnable statement each', () => {
+  it('has unique, ordered names and one statement each', () => {
     const names = MIGRATIONS.map(([name]) => name);
     expect(new Set(names).size).toBe(names.length);
     names.forEach((name, i) => expect(name.startsWith(`v${String(i + 1).padStart(3, '0')}_`)).toBe(true));
     for (const [, ddl] of MIGRATIONS) {
       expect(ddl).not.toContain(';');
-      expect(ddl).toMatch(/^CREATE TABLE IF NOT EXISTS /);
+      expect(ddl).toMatch(/^(CREATE TABLE IF NOT EXISTS|ALTER TABLE) /);
     }
   });
 

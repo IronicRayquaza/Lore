@@ -8,6 +8,7 @@
 import type { AtRiskItem, Decision, Edge, EdgeType, Source, Subject } from '../../../packages/schema';
 import expected from '../../../seed/expected.json';
 import story from '../../../seed/story.json';
+import { issueAri, jiraCommentAri, pageAri } from '../../ingest/aris';
 import demoSite from './demo-site.json';
 import type { MockLedger } from './fixtures';
 
@@ -63,7 +64,7 @@ export function createSeedLedger(): MockLedger {
     const made = createdIssues[id];
     if (!made) throw new Error(`demo-site.json has no issue ${id}`);
     return {
-      ari: `ari:cloud:jira:${cloudId}:issue/${made.id}`,
+      ari: issueAri(cloudId, made.id),
       title: `${made.key} ${summaries.get(id) ?? ''}`.trim(),
       url: `${site}/browse/${made.key}`,
     };
@@ -74,13 +75,13 @@ export function createSeedLedger(): MockLedger {
     if (!made) throw new Error(`demo-site.json has no item ${item.id}`);
     const base = { id: `src-${item.id}`, decisionId: item.id, url: made.url };
     if (item.type === 'page') {
-      const ari = `ari:cloud:confluence:${cloudId}:page/${made.id}`;
+      const ari = pageAri(cloudId, made.id);
       return { ...base, ari, containerAri: ari, kind: 'confluence-page', version: 1, title: item.title ?? null };
     }
     const parent = issue(item.issue ?? '');
     return {
       ...base,
-      ari: `ari:cloud:jira:${cloudId}:issue-comment/${made.id}`,
+      ari: jiraCommentAri(cloudId, made.issueId ?? '', made.id),
       containerAri: parent.ari,
       kind: 'jira-comment',
       version: null,
@@ -112,7 +113,9 @@ export function createSeedLedger(): MockLedger {
       choice: answer.choice,
       rationale: item.text.filter((t) => t !== quote).join(' '),
       quote: quote.slice(0, 280),
-      ownerAri: `ari:cloud:identity::user/mock-${slug(item.owner)}`,
+      // Made-up people, so there is no account to link.
+      ownerAri: null,
+      ownerName: item.owner,
       confidence: 0.9,
       status: answer.relation === 'contradicts' ? 'proposed' : 'confirmed',
       validFrom: at,

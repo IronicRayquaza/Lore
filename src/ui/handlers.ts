@@ -3,6 +3,7 @@ import Resolver from '@forge/resolver';
 import { isCurrent, type PrecedentActions } from '../../packages/schema';
 import { createMockActions } from '../agent/mock';
 import { createSeedLedger } from '../agent/mock/seed-ledger';
+import { pageAri } from '../ingest/aris';
 import { badgeFor, byUrgency, type Badge, type PageDecision, type PageDecisions } from './byline-format';
 
 // Sample data until the real action layer lands (T15): then swap this for it
@@ -20,7 +21,7 @@ interface ContentContext {
 export function pageAriOf(context: ContentContext): string | null {
   const content = context.extension?.content;
   if (!context.cloudId || !content?.id || content.type !== 'page') return null;
-  return `ari:cloud:confluence:${context.cloudId}:page/${content.id}`;
+  return pageAri(context.cloudId, content.id);
 }
 
 /** Fills the badge under the page title. Runs on every page view. */

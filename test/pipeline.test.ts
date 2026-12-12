@@ -1,0 +1,120 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Budget } from '../src/extract/budget';
+import type { ExtractionResult } from '../src/extract/extract';
+import type { SourceDocument } from '../src/ingest/fetch';
+import { processJob } from '../src/ingest/pipeline';
+import { LedgerRepo } from '../src/ledger/repo';
+import { createSqliteExecutor } from './helpers/sqlite-executor';
+
+const ARI = 'ari:cloud:jira:c1:issue-comment/10001/20002';
+const doc: SourceDocument = {
+  sourceAri: ARI,
+  containerAri: 'ari:cloud:jira:c1:issue/10001',
+  kind: 'jira-comment',
+  version: null,
+  url: 'https://x.atlassian.net/browse/LUMEN-1?focusedCommentId=20002',
+  title: 'LUMEN-1 Add an index to the session table',
+  text: 'We are moving sessions to Redis instead of Postgres.\nBen Ortiz, 2 December 2026',
+  writtenAt: '2026-12-12T10:00:00.000Z',
+};
+
+const extraction: ExtractionResult = {
+  decisions: [
+    {
+      subject: 'session storage',
+      choice: 'Redis',
+      rationale: 'Postgres is the write hotspot.',
+      owner: 'Ben Ortiz',
+      decidedAt: '2026-12-02',
+      quote: 'We are moving sessions to Redis instead of Postgres.',
+      confidence: 0.86,
+    },
+    {
+      subject: 'Session Storage',
+      choice: 'TTL of 30 days',
+      rationale: '',
+      owner: 'Ben Ortiz',
+      decidedAt: '2026-12-02',
+      quote: 'We are moving sessions to Redis instead of Postgres.',
+      confidence: 0.65,
+    },
+  ],
+  dropped: [],
+  tokens: 1100,
+};
+
+function setup(opts: { enabled?: boolean; doc?: SourceDocument | null } = {}) {
+  const repo = new LedgerRepo({ db: createSqliteExecutor() });
+  const recorded: number[] = [];
+  const budget: Budget = {
+    check: async () => (opts.enabled === false ? { ok: false, reason: 'llm-disabled' } : { ok: true }),
+    record: async (t) => void recorded.push(t),
+  };
+  const extract = vi.fn(async () => extraction);
+  const fetchSource = vi.fn(async () => (opts.doc === undefined ? doc : opts.doc));
+  return { repo, budget, extract, fetchSource, recorded, deps: { repo, budget, extract, fetchSource } };
+}
+
+describe('processJob', () => {
+  it('extracts, resolves both decisions onto one subject, and stores them with their citation', async () => {
+    const { repo, deps, recorded } = setup();
+    const outcome = await processJob({ sourceAri: ARI, version: null }, deps);
+    expect(outcome).toMatchObject({ status: 'done', tokens: 1100 });
+    expect(recorded).toEqual([1100]);
+
+    const subject = await repo.findSubjectByAlias('session storage');
+    const current = (await repo.current(subject!.id)).sort((a, b) => a.choice.localeCompare(b.choice));
+    expect(current.map((d) => [d.choice, d.status])).toEqual([
+      ['Redis', 'confirmed'],
+      ['TTL of 30 days', 'proposed'],
+    ]);
+    expect(current[0]).toMatchObject({ ownerName: 'Ben Ortiz', ownerAri: null, validFrom: '2026-12-02T00:00:00.000Z' });
+    expect(current[0].sources[0]).toMatchObject({ ari: ARI, containerAri: doc.containerAri, kind: 'jira-comment' });
+    expect(await repo.jobState(ARI, null)).toBe('done');
+  });
+
+  it('skips a duplicate event without fetching again', async () => {
+    const { deps, fetchSource } = setup();
+    await processJob({ sourceAri: ARI, version: null }, deps);
+    expect(await processJob({ sourceAri: ARI, version: null }, deps)).toEqual({ status: 'duplicate' });
+    expect(fetchSource).toHaveBeenCalledOnce();
+  });
+
+  it('never calls the LLM while it is disabled, and the job can be retried later', async () => {
+    const off = setup({ enabled: false });
+    expect(await processJob({ sourceAri: ARI, version: null }, off.deps)).toEqual({ status: 'deferred', reason: 'llm-disabled' });
+    expect(off.extract).not.toHaveBeenCalled();
+    expect(await off.repo.listJobs('deferred')).toEqual([{ sourceAri: ARI, version: 0 }]);
+
+    // Same database, LLM now on: the deferred job is claimed again.
+    const on = { ...off.deps, budget: { check: async () => ({ ok: true as const }), record: async () => {} } };
+    expect(await processJob({ sourceAri: ARI, version: null }, on)).toMatchObject({ status: 'done' });
+  });
+
+  it('skips sources with no decision cues before spending anything', async () => {
+    const { deps, extract } = setup({ doc: { ...doc, text: 'Thanks Ben! Closing this on Friday if nothing else comes up.' } });
+    expect(await processJob({ sourceAri: ARI, version: null }, deps)).toEqual({ status: 'skipped', reason: 'no decision cues' });
+    expect(extract).not.toHaveBeenCalled();
+  });
+
+  it('skips a deleted source', async () => {
+    const { deps } = setup({ doc: null });
+    expect(await processJob({ sourceAri: ARI, version: null }, deps)).toMatchObject({ status: 'skipped' });
+  });
+
+  it('records the job as failed, with spent tokens, when extraction breaks', async () => {
+    const { repo, deps, recorded } = setup();
+    deps.extract.mockRejectedValueOnce(Object.assign(new Error('model did not call record_decisions'), { tokens: 250 }));
+    expect(await processJob({ sourceAri: ARI, version: null }, deps)).toMatchObject({ status: 'failed', tokens: 250 });
+    expect(recorded).toEqual([250]);
+    expect(await repo.jobState(ARI, null)).toBe('failed');
+  });
+
+  it('does not store the same decision twice when a page version repeats it', async () => {
+    const { repo, deps } = setup();
+    await processJob({ sourceAri: ARI, version: 1 }, deps);
+    await processJob({ sourceAri: ARI, version: 2 }, deps);
+    const subject = await repo.findSubjectByAlias('session storage');
+    expect((await repo.timeline(subject!.id)).decisions).toHaveLength(2);
+  });
+});

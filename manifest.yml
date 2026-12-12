@@ -5,13 +5,21 @@
 # T01 puts every permission-bearing module and every scope here on day one,
 # so later tasks don't force installs through a major-version re-approval.
 # T06 added rovo:agent, rovo:mcp and app.rovo; rovo:skill comes with T17.
-# The llm module is deliberately absent until decision D4 is made.
+# D4: the llm module uses claude-haiku-5-5 only. Every token is billed to the
+# developer, so calls stay off until the Forge variable LLM_ENABLED is "true"
+# (see src/extract/budget.ts). Adding llm made this a major version.
 
 modules:
   # M4 ledger storage (Forge SQL, Preview).
   sql:
     - key: main
       engine: mysql
+
+  # M2/M3 Forge LLMs (D4: claude-haiku-5-5, off by default).
+  llm:
+    - key: precedent-llm
+      model:
+        - claude
 
   # M1 ingest: product events that may contain decisions.
   trigger:
@@ -139,6 +147,8 @@ permissions:
     - read:jira-work
     # Product REST: page bodies, comments, draft-update comments (M2, M9)
     - read:page:confluence
+    # M1 backfill: find the configured space by key (added with the llm major version)
+    - read:space:confluence
     - read:comment:confluence
     - write:comment:confluence
     # Forge KVS (config, cursors, Teamwork Graph cache)

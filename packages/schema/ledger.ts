@@ -72,6 +72,12 @@ export const Decision = z.object({
   /** Verbatim excerpt from the source, at most 280 characters. */
   quote: z.string().max(280),
   ownerAri: Ari.nullable(),
+  /**
+   * Owner's name as written in the source ("Asha Rao"), for display when
+   * there is no account to link. Added 12 Dec, before the freeze; optional so
+   * contract-v1 data without it stays valid.
+   */
+  ownerName: z.string().max(200).nullable().optional(),
   confidence: Confidence,
   status: DecisionStatus,
   /** When the decision was made (taken from the source). */
