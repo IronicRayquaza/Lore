@@ -1,32 +1,168 @@
-import { describe, expect, it } from 'vitest';
-import { getCurrentDecision } from '../src/agent/handlers';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { actions } from '../src/agent/actions';
+import { checkConflicts, draftPageUpdate, getCurrentDecision, getDecisionHistory } from '../src/agent/handlers';
+import demoSite from '../src/agent/mock/demo-site.json';
+import { createSeedLedger } from '../src/agent/mock/seed-ledger';
+import { pageAriFrom } from '../src/agent/page-ref';
 
-describe('get-current-decision handler', () => {
+const items = demoSite.items as Record<string, { id: string; url: string }>;
+const forge = { installContext: `ari:cloud:confluence::site/${demoSite.cloudId}` };
+const sample = { note: expect.stringContaining('Sample data') };
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('get-current-decision', () => {
   it('returns the current decision with its source, marked as sample data', async () => {
     // Forge adds its own fields to the payload; they must not break the call.
     const reply = await getCurrentDecision({ subject: 'session storage', context: {} });
-    expect(reply).toMatchObject({
-      current: [
-        {
-          choice: 'Redis for session storage',
-          sources: [{ url: expect.stringContaining('/browse/ENG-42') }],
-        },
-      ],
-      contested: false,
-      note: expect.stringContaining('Sample data'),
+    expect(reply).toMatchObject({ contested: false, ...sample });
+    const current = 'current' in reply ? reply.current : [];
+    expect(current.find((d) => d.choice === 'Redis')).toMatchObject({
+      ownerName: 'Ben Ortiz',
+      sources: [{ url: expect.stringContaining('/browse/LUMEN-3?focusedCommentId=') }],
     });
+    expect(current.map((d) => d.choice)).not.toContain('Postgres');
   });
 
   it('says so when nothing is recorded', async () => {
-    expect(await getCurrentDecision({ subject: 'office plants' })).toMatchObject({
-      subject: null,
-      current: [],
-    });
+    expect(await getCurrentDecision({ subject: 'office plants' })).toMatchObject({ subject: null, current: [] });
   });
 
   it.each([[{}], [{ subject: ' ' }], [undefined]])('explains bad input %j', async (payload) => {
-    expect(await getCurrentDecision(payload)).toEqual({
-      error: expect.stringContaining('session storage'),
+    expect(await getCurrentDecision(payload)).toEqual({ error: expect.stringContaining('session storage') });
+    expect(await getDecisionHistory(payload)).toEqual({ error: expect.stringContaining('session storage') });
+  });
+
+  it('reports a ledger failure without the details or a made-up answer', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(actions, 'getCurrentDecision').mockRejectedValue(new Error('secret table name'));
+    expect(await getCurrentDecision({ subject: 'logs' })).toEqual({ error: expect.stringContaining('do not guess') });
+  });
+});
+
+describe('get-decision-history', () => {
+  it('returns every step, oldest first, and how they relate', async () => {
+    const reply = await getDecisionHistory({ subject: 'release schedule' });
+    expect(reply).toMatchObject({
+      decisions: [
+        { choice: 'Weekly, every Thursday' },
+        { choice: 'After every merge' },
+        { choice: 'No releases from 18 December to 2 January' },
+      ],
+      edges: [{ type: 'SUPERSEDES' }, { type: 'REFINES' }],
+      ...sample,
     });
+  });
+});
+
+describe('check-conflicts', () => {
+  it('finds a plan that follows a replaced decision, and the work at risk', async () => {
+    const reply = await checkConflicts({ plan: "We'll keep user sessions in Postgres and add an index." });
+    expect(reply).toMatchObject({
+      findings: [
+        {
+          verdict: 'conflicts',
+          supersededMatch: { choice: 'Postgres' },
+          atRisk: [
+            { title: expect.stringContaining('LUMEN-1'), url: expect.stringContaining('/browse/LUMEN-1') },
+            { title: expect.stringContaining('LUMEN-2') },
+          ],
+        },
+      ],
+      ...sample,
+    });
+  });
+
+  it('accepts subjects as comma-separated text', async () => {
+    const reply = await checkConflicts({ plan: 'Charge cards with Stripe.', subjects: 'payment provider, , feature flags' });
+    const findings = 'findings' in reply ? reply.findings : [];
+    expect(findings.map((f) => [f.subject.canonicalName, f.verdict])).toEqual([
+      ['payment provider', 'conflicts'],
+      ['feature flags', 'agrees'],
+    ]);
+  });
+
+  it('shows both sides of a contradiction', async () => {
+    const reply = await checkConflicts({ plan: 'Set the API rate limit to 600.' });
+    expect(reply).toMatchObject({ findings: [{ verdict: 'contested', current: { length: 2 } }] });
+  });
+
+  it.each([[undefined], [{}], [{ plan: '' }], [{ plan: 'x'.repeat(20001) }], [{ plan: 'x', subjects: 'a,'.repeat(21) }]])(
+    'explains bad input',
+    async (payload) => {
+      expect(await checkConflicts(payload)).toEqual({ error: expect.stringContaining('20,000') });
+    },
+  );
+});
+
+describe('draft-page-update', () => {
+  it('drafts a correction for a stale page without posting it', async () => {
+    const draft = vi.spyOn(actions, 'draftPageUpdate');
+    const reply = await draftPageUpdate({ page: items['session-postgres']!.url }, forge);
+    expect(reply).toMatchObject({
+      posted: false,
+      updates: [
+        { subject: 'session storage', outdated: { choice: 'Postgres' }, replacement: { choice: 'Redis' } },
+      ],
+      ...sample,
+    });
+    expect('updates' in reply && reply.updates[0]?.draft).toMatch(/Redis[\s\S]*focusedCommentId/);
+    expect(draft).toHaveBeenCalledTimes(1);
+    expect(draft.mock.calls[0]?.[0].post).toBe(false);
+  });
+
+  it('returns nothing to fix when the page still stands', async () => {
+    expect(await draftPageUpdate({ page: items['frontend-react']!.id }, forge)).toMatchObject({ updates: [] });
+  });
+
+  it('skips to the decision that stands when the replacement was replaced too', async () => {
+    const { decisions, edges, subjects } = createSeedLedger();
+    const find = (id: string) => structuredClone(decisions.find((d) => d.id === id)!);
+    const [old, middle, last] = [find('session-postgres'), find('session-redis'), find('session-expiry')];
+    middle.validTo = last.validFrom;
+    vi.spyOn(actions, 'getDecisionHistory').mockResolvedValue({
+      subject: subjects[0]!,
+      decisions: [old, middle, last],
+      edges: [...edges.filter((e) => e.toId === old.id), { ...edges[0]!, type: 'SUPERSEDES', fromId: last.id, toId: middle.id }],
+    });
+    const reply = await draftPageUpdate({ page: items['session-postgres']!.id }, forge);
+    expect(reply).toMatchObject({ updates: [{ replacement: { id: 'session-expiry' } }] });
+  });
+
+  it('asks for a page when there is none', async () => {
+    expect(await draftPageUpdate({}, forge)).toEqual({ error: expect.stringContaining('link or a page ID') });
+  });
+});
+
+describe('pageAriFrom', () => {
+  const want = `ari:cloud:confluence:${demoSite.cloudId}:page/123`;
+  it.each([
+    ['an ARI', { page: want }],
+    ['an id', { page: '123' }],
+    ['a link', { page: 'https://x.atlassian.net/wiki/spaces/ENG/pages/123/Some+title' }],
+    ['an edit link', { page: 'https://x.atlassian.net/wiki/spaces/ENG/pages/edit-v2/123' }],
+    ['an old link', { page: 'https://x.atlassian.net/wiki/pages/viewpage.action?pageId=123' }],
+    ['the open page', { context: { confluence: { contentId: '123' } } }],
+  ])('reads %s', (_, payload) => {
+    expect(pageAriFrom(payload, forge)).toBe(want);
+  });
+
+  it('never falls back to the open page when a bad page was named', () => {
+    expect(pageAriFrom({ page: 'that ADR', context: { confluence: { contentId: '123' } } }, forge)).toBeNull();
+  });
+});
+
+describe('skill and manifest', () => {
+  const skill = readFileSync('skills/precedent/SKILL.md', 'utf8').replace(/\r\n/g, '\n');
+  const manifest = readFileSync('manifest.yml', 'utf8');
+
+  it('has valid frontmatter and allows only actions that exist', () => {
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
+    expect(front).toContain('name: precedent\n');
+    expect((/description: (.*)/.exec(front)?.[1] ?? '').length).toBeLessThanOrEqual(1024);
+    const tools = (/allowed-tools: (.*)/.exec(front)?.[1] ?? '').split(' ');
+    expect(tools).toHaveLength(4);
+    for (const tool of tools) expect(manifest).toContain(`    - key: ${tool}\n`.replace('\n', ''));
   });
 });

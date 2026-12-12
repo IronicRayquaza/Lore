@@ -4,7 +4,7 @@
 #
 # T01 puts every permission-bearing module and every scope here on day one,
 # so later tasks don't force installs through a major-version re-approval.
-# T06 added rovo:agent, rovo:mcp and app.rovo; rovo:skill comes with T17.
+# T06 added rovo:agent, rovo:mcp and app.rovo; T17 added rovo:skill.
 # D4: the llm module uses claude-haiku-5-5 only. Every token is billed to the
 # developer, so calls stay off until the Forge variable LLM_ENABLED is "true"
 # (see src/extract/budget.ts). Adding llm made this a major version.
@@ -86,23 +86,43 @@ modules:
       resolver:
         function: ui-resolver
 
-  # M7 agent and M8 MCP server (Member B): both use the same actions.
+  # M7 agent and M8 MCP server (Member B): both use the same actions. The
+  # agent's know-how is in skills/precedent/SKILL.md; its prompt is only its role.
   rovo:agent:
     - key: precedent-agent
       name: Precedent
-      description: Answers what the team's current decision is, with its source.
+      description: Knows which team decisions are current, what changed, and what that puts at risk.
       prompt: |
-        You tell people which team decision is current.
-        For any question about what the team decided, call the
-        get-current-decision action with the subject. Answer only from its
-        result and always link the source. If current is empty, say that no
-        current decision is recorded. If contested is true, show every current
-        decision and say they contradict each other. If the result has a note,
-        follow it. Never guess.
+        You are Precedent. You tell people which team decision is current, how it
+        changed, and whether a plan goes against it. For any such question, use the
+        precedent skill and call its tools; never answer from memory. Always link
+        the source of every decision you mention. If a result has at-risk items,
+        always list them. If a result has a note, follow it. If the tools find
+        nothing or return an error, say so and never guess. You don't make
+        decisions, change them or post anything.
       conversationStarters:
         - What's our call on session storage?
+        - "Check this plan: we'll keep user sessions in Postgres."
+        - How has our release schedule changed?
+        - Is this page out of date?
       actions:
         - get-current-decision
+        - get-decision-history
+        - check-conflicts
+        - draft-page-update
+      skills:
+        - precedent-skill
+
+  rovo:skill:
+    - key: precedent-skill
+      source:
+        dir: skills/precedent
+      dependencies:
+        tools:
+          - get-current-decision
+          - get-decision-history
+          - check-conflicts
+          - draft-page-update
 
   rovo:mcp:
     - key: precedent-mcp
@@ -125,10 +145,63 @@ modules:
           type: string
           required: true
           description: What the decision is about, for example "session storage"
+    - key: get-decision-history
+      name: Get decision history
+      function: agent-decision-history
+      actionVerb: GET
+      description: |
+        Returns every recorded decision on a subject, oldest first, with sources,
+        and how each one replaced, refined, confirmed or contradicted another.
+        Use when someone asks how or why a decision changed.
+      inputs:
+        subject:
+          title: Subject
+          type: string
+          required: true
+          description: What the decisions are about, for example "release schedule"
+    - key: check-conflicts
+      name: Check a plan for conflicts
+      function: agent-check-conflicts
+      actionVerb: GET
+      description: |
+        Checks a plan, spec, ticket or design against the team's decisions.
+        Returns whether it follows a replaced decision, the current one with its
+        source, and the work at risk. Use before building anything.
+      inputs:
+        plan:
+          title: Plan
+          type: string
+          required: true
+          description: The plan in its own words, up to 20,000 characters
+        subjects:
+          title: Subjects
+          type: string
+          required: false
+          description: Technical choices the plan makes, separated by commas, for example "session storage, payment provider"
+    - key: draft-page-update
+      name: Draft a page update
+      function: agent-draft-page-update
+      actionVerb: GET
+      description: |
+        Checks whether decisions on a Confluence page were replaced and drafts
+        a correction for each. It only returns text; nothing is posted or edited.
+        Use when someone asks if a page is out of date or wants it fixed.
+      inputs:
+        page:
+          title: Page
+          type: string
+          required: false
+          description: Link or ID of the Confluence page. Leave out to use the page that is open
 
   function:
     - key: agent-current-decision
       handler: agent/handlers.getCurrentDecision
+    - key: agent-decision-history
+      handler: agent/handlers.getDecisionHistory
+    - key: agent-check-conflicts
+      handler: agent/handlers.checkConflicts
+    - key: agent-draft-page-update
+      handler: agent/handlers.draftPageUpdate
     - key: ui-resolver
       handler: ui/handlers.resolver
     - key: ui-byline-properties

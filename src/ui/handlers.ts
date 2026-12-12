@@ -1,17 +1,11 @@
 // M6 in-product UI, backend side (Member B): the Confluence badge (T12) and the
 // Jira issue panel (T16).
 import Resolver from '@forge/resolver';
-import { isCurrent, type ContentDecision, type PrecedentActions } from '../../packages/schema';
-import { createMockActions } from '../agent/mock';
-import { createSeedLedger } from '../agent/mock/seed-ledger';
+import { isCurrent, type ContentDecision } from '../../packages/schema';
+import { SAMPLE, actions } from '../agent/actions';
 import { issueAri, pageAri } from '../ingest/aris';
 import { badgeFor, byUrgency, type Badge, type IssueDecisions, type PageDecisions, type ShownDecision } from './format';
 import { linkedPageIds } from './linked-pages';
-
-// Sample data until the real action layer lands (T15): then swap this for it
-// and set SAMPLE to false.
-const actions: PrecedentActions = createMockActions({ ledger: createSeedLedger() });
-const SAMPLE = true;
 
 /** The parts of the Forge payload and context that identify the page. */
 interface ContentContext {
