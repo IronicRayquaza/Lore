@@ -1,11 +1,15 @@
 // M2 Extract (Member A): one Haiku call per source, forced into a tool call
 // so the answer is JSON we validate with zod. Decisions under 0.6 confidence
 // are dropped; a quote that isn't in the source costs confidence.
-import { chat, type Prompt } from '@forge/llm';
+import type { Prompt } from '@forge/llm';
 import { z } from 'zod';
 import type { SourceDocument } from '../ingest/fetch';
+import { LlmAnswerError, MODEL, callTool, defaultChat, toolPrompt, type LlmChat, type ToolSpec } from './llm';
 
-export const EXTRACT_MODEL = 'claude-haiku-5-5';
+export type { LlmChat } from './llm';
+export const EXTRACT_MODEL = MODEL;
+/** Known subject names sent with each document, so the model reuses them (M3). */
+const MAX_KNOWN_SUBJECTS = 150;
 export const MIN_CONFIDENCE = 0.6;
 const MAX_INPUT_CHARS = 24_000;
 const MAX_OUTPUT_TOKENS = 1_500;
@@ -32,8 +36,6 @@ export interface ExtractionResult {
   tokens: number;
 }
 
-export type LlmChat = (prompt: Prompt) => ReturnType<typeof chat>;
-
 const RawDecision = z.object({
   subject: z.string().trim().min(1).max(120),
   choice: z.string().trim().min(1).max(300),
@@ -47,12 +49,10 @@ const RawResult = z.object({ decisions: z.array(z.unknown()).max(20) });
 
 const TOOL_NAME = 'record_decisions';
 
-const TOOL = {
-  type: 'function' as const,
-  function: {
-    name: TOOL_NAME,
-    description: 'Record every team decision stated in the document. Use an empty list if there are none.',
-    parameters: {
+const TOOL: ToolSpec = {
+  name: TOOL_NAME,
+  description: 'Record every team decision stated in the document. Use an empty list if there are none.',
+  parameters: {
       type: 'object',
       properties: {
         decisions: {
@@ -92,7 +92,6 @@ const TOOL = {
         },
       },
       required: ['decisions'],
-    },
   },
 };
 
@@ -107,21 +106,14 @@ const SYSTEM = [
   'Copy the quote exactly from the document. Call the tool once with every decision; use an empty list if there are none.',
 ].join('\n');
 
-export function buildPrompt(doc: SourceDocument): Prompt {
+export function buildPrompt(doc: SourceDocument, knownSubjects: string[] = []): Prompt {
   const where = doc.kind === 'confluence-page' ? `Confluence page "${doc.title}"` : `Comment on Jira issue ${doc.title}`;
-  return {
-    model: EXTRACT_MODEL,
-    max_completion_tokens: MAX_OUTPUT_TOKENS,
-    messages: [
-      { role: 'system', content: SYSTEM },
-      {
-        role: 'user',
-        content: `${where}, written ${doc.writtenAt.slice(0, 10)}:\n\n<document>\n${doc.text.slice(0, MAX_INPUT_CHARS)}\n</document>`,
-      },
-    ],
-    tools: [TOOL],
-    tool_choice: { type: 'function', function: { name: TOOL_NAME } },
-  };
+  const known = knownSubjects.slice(0, MAX_KNOWN_SUBJECTS);
+  const subjects = known.length
+    ? `Subjects the team already has decisions on (reuse the exact name when a decision is about one of these):\n${known.map((s) => `- ${s}`).join('\n')}\n\n`
+    : '';
+  const user = `${subjects}${where}, written ${doc.writtenAt.slice(0, 10)}:\n\n<document>\n${doc.text.slice(0, MAX_INPUT_CHARS)}\n</document>`;
+  return toolPrompt(SYSTEM, user, TOOL, MAX_OUTPUT_TOKENS);
 }
 
 const squash = (s: string) =>
@@ -199,16 +191,15 @@ export function parseExtraction(args: unknown, doc: SourceDocument): Omit<Extrac
 }
 
 /** Calls the LLM once. The caller must have checked the budget first. */
-export async function extractDecisions(doc: SourceDocument, llm: LlmChat = chat): Promise<ExtractionResult> {
-  const response = await llm(buildPrompt(doc));
-  const tokens =
-    response.usage?.total_tokens ?? (response.usage?.input_tokens ?? 0) + (response.usage?.output_tokens ?? 0);
-  const call = response.choices
-    .flatMap((c) => c.message.tool_calls ?? [])
-    .find((t) => t.function.name === TOOL_NAME);
-  if (!call) {
-    const reason = response.choices[0]?.finish_reason ?? 'no choices';
-    throw Object.assign(new Error(`model did not call ${TOOL_NAME} (finish_reason: ${reason})`), { tokens });
+export async function extractDecisions(
+  doc: SourceDocument,
+  llm: LlmChat = defaultChat,
+  knownSubjects: string[] = [],
+): Promise<ExtractionResult> {
+  const { args, tokens } = await callTool(llm, buildPrompt(doc, knownSubjects), TOOL_NAME);
+  try {
+    return { ...parseExtraction(args, doc), tokens };
+  } catch (error) {
+    throw new LlmAnswerError(error instanceof Error ? error.message : String(error), tokens);
   }
-  return { ...parseExtraction(call.function.arguments, doc), tokens };
 }

@@ -4,6 +4,7 @@ import type { ExtractionResult } from '../src/extract/extract';
 import type { SourceDocument } from '../src/ingest/fetch';
 import { processJob } from '../src/ingest/pipeline';
 import { LedgerRepo } from '../src/ledger/repo';
+import type { Classify } from '../src/resolve/supersede';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
 
 const ARI = 'ari:cloud:jira:c1:issue-comment/10001/20002';
@@ -50,9 +51,10 @@ function setup(opts: { enabled?: boolean; doc?: SourceDocument | null } = {}) {
     check: async () => (opts.enabled === false ? { ok: false, reason: 'llm-disabled' } : { ok: true }),
     record: async (t) => void recorded.push(t),
   };
-  const extract = vi.fn(async () => extraction);
+  const extract = vi.fn<(doc: SourceDocument, known: string[]) => Promise<ExtractionResult>>(async () => extraction);
+  const classify = vi.fn<Classify>(async () => ({ labels: [], tokens: 0 }));
   const fetchSource = vi.fn(async () => (opts.doc === undefined ? doc : opts.doc));
-  return { repo, budget, extract, fetchSource, recorded, deps: { repo, budget, extract, fetchSource } };
+  return { repo, budget, extract, classify, fetchSource, recorded, deps: { repo, budget, extract, classify, fetchSource } };
 }
 
 describe('processJob', () => {
@@ -108,6 +110,33 @@ describe('processJob', () => {
     expect(await processJob({ sourceAri: ARI, version: null }, deps)).toMatchObject({ status: 'failed', tokens: 250 });
     expect(recorded).toEqual([250]);
     expect(await repo.jobState(ARI, null)).toBe('failed');
+  });
+
+  it('supersedes an earlier decision end to end and counts both LLM calls', async () => {
+    const { repo, deps, recorded } = setup();
+    const page = 'ari:cloud:confluence:c1:page/7';
+    const older: ExtractionResult = {
+      decisions: [{ ...extraction.decisions[0], choice: 'Postgres', decidedAt: '2026-09-14', quote: 'We will store sessions in Postgres.' }],
+      dropped: [],
+      tokens: 900,
+    };
+    deps.extract.mockResolvedValueOnce(older);
+    deps.fetchSource.mockResolvedValueOnce({ ...doc, sourceAri: page, containerAri: page, kind: 'confluence-page', version: 1 });
+    await processJob({ sourceAri: page, version: 1 }, deps);
+
+    deps.extract.mockResolvedValueOnce({ ...extraction, decisions: [extraction.decisions[0]] });
+    deps.classify.mockImplementationOnce(async (_s, _incoming, existing) => ({
+      labels: [{ existingId: existing[0].id, relation: 'SUPERSEDES', confidence: 0.92 }],
+      tokens: 400,
+    }));
+    const outcome = await processJob({ sourceAri: ARI, version: null }, deps);
+    expect(outcome).toMatchObject({ status: 'done', tokens: 1500 });
+    expect(recorded).toEqual([900, 1100, 400]);
+
+    const subject = await repo.findSubjectByAlias('session storage');
+    expect((await repo.current(subject!.id)).map((d) => d.choice)).toEqual(['Redis']);
+    const known = deps.extract.mock.calls[1][1];
+    expect(known).toEqual(['session storage']);
   });
 
   it('does not store the same decision twice when a page version repeats it', async () => {
