@@ -4,7 +4,7 @@
 #
 # T01 puts every permission-bearing module and every scope here on day one,
 # so later tasks don't force installs through a major-version re-approval.
-# Rovo modules (rovo:agent, rovo:skill, rovo:mcp + app.rovo) arrive with T06.
+# T06 added rovo:agent, rovo:mcp and app.rovo; rovo:skill comes with T17.
 # The llm module is deliberately absent until decision D4 is made.
 
 modules:
@@ -54,7 +54,49 @@ modules:
       queue: migrate-queue
       function: ledger-migrate
 
+  # M7 agent and M8 MCP server (Member B): both use the same actions.
+  rovo:agent:
+    - key: precedent-agent
+      name: Precedent
+      description: Answers what the team's current decision is, with its source.
+      prompt: |
+        You tell people which team decision is current.
+        For any question about what the team decided, call the
+        get-current-decision action with the subject. Answer only from its
+        result and always link the source. If current is empty, say that no
+        current decision is recorded. If contested is true, show every current
+        decision and say they contradict each other. If the result has a note,
+        follow it. Never guess.
+      conversationStarters:
+        - What's our call on session storage?
+      actions:
+        - get-current-decision
+
+  rovo:mcp:
+    - key: precedent-mcp
+      name: Precedent
+      tools:
+        - get-current-decision
+
+  action:
+    - key: get-current-decision
+      name: Get current decision
+      function: agent-current-decision
+      actionVerb: GET
+      description: |
+        Returns the team's current decision on a subject, with its rationale,
+        owner and source links, and whether current decisions contradict each
+        other. Use before building on any technical choice.
+      inputs:
+        subject:
+          title: Subject
+          type: string
+          required: true
+          description: What the decision is about, for example "session storage"
+
   function:
+    - key: agent-current-decision
+      handler: agent/handlers.getCurrentDecision
     - key: ingest-event
       handler: ingest/handlers.onProductEvent
     - key: ingest-backfill
@@ -92,6 +134,14 @@ permissions:
     - read:graph:team:atlassian
 
 app:
+  # Required for apps with rovo:mcp. Tag: 8 characters at most.
+  rovo:
+    tag: decision
+    description: Finds the team's current decision on a subject and cites its source
+    keywords:
+      - decisions
+      - supersession
+      - conflicts
   runtime:
     name: nodejs24.x
     memoryMB: 256
