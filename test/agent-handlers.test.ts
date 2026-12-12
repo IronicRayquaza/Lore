@@ -107,7 +107,7 @@ describe('draft-page-update', () => {
       ],
       ...sample,
     });
-    expect('updates' in reply && reply.updates[0]?.draft).toMatch(/Redis[\s\S]*focusedCommentId/);
+    expect('updates' in reply && reply.updates[0]?.draft).toMatch(/Redis[\s\S]*Why: The session table[\s\S]*focusedCommentId/);
     expect(draft).toHaveBeenCalledTimes(1);
     expect(draft.mock.calls[0]?.[0].post).toBe(false);
   });
@@ -154,6 +154,15 @@ describe('pageAriFrom', () => {
 });
 
 describe('skill and manifest', () => {
+  it('offers MCP clients every tool the agent has', () => {
+    const list = (text: string, key: string) =>
+      new RegExp(`\\n {6}${key}:\\r?\\n((?: {8}- .*\\r?\\n)+)`).exec(text)?.[1]?.match(/[\w-]{3,}/g);
+    const agent = manifest.slice(manifest.indexOf('rovo:agent:'), manifest.indexOf('rovo:skill:'));
+    const mcp = manifest.slice(manifest.indexOf('rovo:mcp:'));
+    expect(list(mcp, 'tools')).toHaveLength(4);
+    expect(list(mcp, 'tools')).toEqual(list(agent, 'actions'));
+  });
+
   const skill = readFileSync('skills/precedent/SKILL.md', 'utf8').replace(/\r\n/g, '\n');
   const manifest = readFileSync('manifest.yml', 'utf8');
 

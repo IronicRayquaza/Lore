@@ -190,7 +190,7 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
       const draft = [
         `This page may be out of date on ${subjectOf(decision).canonicalName}.`,
         `Current decision (${decision.validFrom.slice(0, 10)}): ${decision.choice}.`,
-        `Why: ${decision.rationale}`,
+        `Why: ${decision.rationale || decision.quote}`,
         ...(source ? [`Source: ${source.url}`] : []),
       ].join('\n');
       return output('draftPageUpdate', {
