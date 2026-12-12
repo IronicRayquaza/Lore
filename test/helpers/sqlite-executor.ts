@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SqlExecutor, SqlParam } from '../../src/ledger/db';
 import { MIGRATIONS } from '../../src/ledger/migrations';
 
-/** MySQL DDL -> SQLite DDL: drop secondary KEYs, keep UNIQUE constraints. */
+/** MySQL DDL -> SQLite DDL: drop secondary KEYs, keep UNIQUE constraints (ALTERs pass through). */
 export function toSqliteDdl(ddl: string): string {
   return ddl
     .replace(/,\s*UNIQUE KEY \w+ \(([^)]*)\)/g, ', UNIQUE ($1)')
