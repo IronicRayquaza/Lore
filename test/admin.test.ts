@@ -24,7 +24,10 @@ async function seeded() {
   return repo;
 }
 
-function deps(repo: LedgerRepo, action: string | undefined): AdminDeps & { lines: string[]; clearBackfill: ReturnType<typeof vi.fn> } {
+function deps(
+  repo: LedgerRepo,
+  action: string | undefined,
+): AdminDeps & { lines: string[]; clearBackfill: ReturnType<typeof vi.fn>; clearConsolidateMarker: ReturnType<typeof vi.fn> } {
   let last: string | undefined;
   const lines: string[] = [];
   return {
@@ -33,6 +36,7 @@ function deps(repo: LedgerRepo, action: string | undefined): AdminDeps & { lines
     getLastNonce: async () => last,
     setLastNonce: async (n) => void (last = n),
     clearBackfill: vi.fn(async () => {}),
+    clearConsolidateMarker: vi.fn(async () => {}),
     log: (l) => void lines.push(l),
     lines,
   };
@@ -72,6 +76,38 @@ describe('ledger admin', () => {
     expect(d.clearBackfill).toHaveBeenCalledOnce();
     expect(await repo.exportAll()).toEqual({ subjects: [], decisions: [], edges: [] });
     expect(await runAdminTick(deps(repo, undefined))).toBe('idle');
+  });
+
+  it('relabel undoes labels but keeps the extracted decisions', async () => {
+    const repo = await seeded();
+    const [old] = (await repo.exportAll()).decisions;
+    const s = await repo.getSubject(old.subjectId);
+    const newer = await repo.insertDecision({
+      subjectId: s!.id,
+      choice: 'Redis',
+      rationale: '',
+      quote: 'We use Redis.',
+      ownerAri: null,
+      confidence: 0.7,
+      status: 'confirmed',
+      validFrom: '2026-11-20T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/p/1', title: 'p' },
+    });
+    await repo.addEdge({ fromId: newer.id, toId: old.id, type: 'SUPERSEDES', classifiedBy: 'llm', confidence: 0.9 });
+    await repo.closeValidity(old.id, newer.validFrom);
+    await repo.claimJob(`pair:${old.id}:${newer.id}`, 0);
+
+    const d = deps(repo, 'relabel:run3');
+    expect(await runAdminTick(d)).toBe('relabel');
+    expect(d.clearConsolidateMarker).toHaveBeenCalledOnce();
+    const after = await repo.exportAll();
+    expect(after.edges).toEqual([]);
+    expect(after.decisions.map((x) => [x.choice, x.validTo, x.status])).toEqual([
+      ['Postgres', null, 'confirmed'],
+      ['Redis', null, 'proposed'],
+    ]);
+    expect(await repo.jobState(`pair:${old.id}:${newer.id}`, 0)).toBeNull();
+    expect(await repo.jobState(PAGE, 1)).toBe('done');
   });
 
   it('treats the same nonce with a different action as a new request', async () => {

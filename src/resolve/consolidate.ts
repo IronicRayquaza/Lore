@@ -1,7 +1,7 @@
 // M3 subject consolidation (Member A, T09 follow-up). Parallel ingest jobs
 // can't see each other's subjects, so the same topic ends up under several
 // names ("payment provider", "card payments"). One Haiku call groups the
-// subject list into topics; groups at or above 0.8 confidence are merged into
+// subject list into topics; groups at or above 0.7 confidence are merged into
 // their oldest subject. It only pays when subjects were added since the last
 // run (marker in KVS), and runs in the reconcile queue, one job at a time.
 import { z } from 'zod';
@@ -9,7 +9,10 @@ import type { Budget } from '../extract/budget';
 import { callTool, defaultChat, toolPrompt, type LlmChat, type ToolSpec } from '../extract/llm';
 import type { LedgerRepo } from '../ledger/repo';
 
-export const MERGE_CONFIDENCE = 0.8;
+/** Run 2 left two real topics split at 0.8 (T20). */
+export const MERGE_CONFIDENCE = 0.7;
+/** KVS key holding the newest subject time seen by the last consolidation. */
+export const CONSOLIDATE_MARKER_KEY = 'consolidate:newest-subject-at';
 const MAX_SUBJECTS = 150;
 const MAX_OUTPUT_TOKENS = 1_200;
 const TOOL_NAME = 'group_subjects';
@@ -40,8 +43,10 @@ const SYSTEM = [
   'You tidy a team\'s list of decision subjects. Each subject is a topic the team made decisions about.',
   'Group subjects that are the same topic: a decision on one could replace, refine, confirm or contradict a decision on the other.',
   'Example: "session storage", "session store" and "session expiry" are one topic; "payment provider" and "card payments" are one topic.',
+  'A rule about how a chosen thing is used (a limit, timeout, expiry, exception or schedule for it) belongs with the topic of that choice: "message queue" and "queue retry policy" are one topic.',
+  'Names for the same thing at a different level of detail are one topic: "internal API protocol" and "how services talk to each other"; "file uploads" and "where uploaded files are stored".',
   'Do not group topics that are merely related: "product search" and "product photo storage" are different topics.',
-  'Use the example decisions to judge. Every subject appears in at most one group.',
+  'Use the example decisions to judge: if a choice in one subject could replace a choice in another, they are one topic. Every subject appears in at most one group.',
 ].join('\n');
 
 const Groups = z.object({

@@ -70,6 +70,8 @@ const SYSTEM = [
   'CONTRADICTS: the later one disagrees with the earlier one without clearly replacing it, so both claim to hold.',
   'UNRELATED: they are about different things after all.',
   'Saying "we stay with X" or "we said no to changing X" is REAFFIRMS, never SUPERSEDES.',
+  'Use SUPERSEDES only when the later quote itself says the earlier choice is changed or dropped: words like "instead of", "switching from", "moving to", "no more", "no longer", "replaces", or naming the old choice as gone.',
+  'A later decision that just states a different value (another number, period or tool) without saying the earlier one changed is CONTRADICTS: someone may not know about the earlier decision.',
   'Label every pair.',
 ].join('\n');
 

@@ -4,7 +4,7 @@ import type { AsyncEvent } from '@forge/events';
 import { createBudget, settingsFromEnv } from '../extract/budget';
 import { LedgerRepo } from '../ledger/repo';
 import { kvs } from '@forge/kvs';
-import { consolidateSubjects } from '../resolve/consolidate';
+import { CONSOLIDATE_MARKER_KEY, consolidateSubjects } from '../resolve/consolidate';
 import { reconcileSubject } from '../resolve/reconcile';
 import { createClassifier } from '../resolve/supersede';
 import { cloudIdFromInstallContext } from './aris';
@@ -28,7 +28,6 @@ const RECONCILE_PER_TICK = 25;
 const RECONCILE_DELAY_SECONDS = 60;
 /** A job still running after this long crashed; the tick requeues it. */
 const STUCK_AFTER_MS = 15 * 60 * 1000;
-const CONSOLIDATE_MARKER_KEY = 'consolidate:newest-subject-at';
 
 type Obj = Record<string, unknown>;
 

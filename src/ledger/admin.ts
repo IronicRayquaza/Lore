@@ -3,21 +3,27 @@
 // costs the app its Runs on Atlassian status.
 //
 // A five-minute scheduled check reads the Forge variable ADMIN_ACTION, e.g.
-// "export:7f3a" or "reset:9b21". Each nonce runs once (the last one is kept in
-// KVS). An export is written to the logs as numbered chunks:
-//   LEDGER-EXPORT <nonce> <i>/<n> <base64 chunk>
-// which scripts/fetch-ledger.mjs reassembles from `forge logs`.
+// "export:7f3a", "reset:9b21" or "relabel:c4d2". Each request runs once (the
+// last one is kept in KVS).
+//   export   writes the ledger to the logs as numbered chunks,
+//            LEDGER-EXPORT <nonce> <i>/<n> <base64 chunk>, which
+//            scripts/fetch-ledger.mjs reassembles from `forge logs`;
+//   reset    empties the ledger and the backfill cursors (full re-run);
+//   relabel  undoes supersession labels and lets consolidation run again,
+//            keeping the extracted decisions (re-run without re-extracting).
 import { kvs } from '@forge/kvs';
+import { GO_LIVE_CONFIDENCE } from '../ingest/pipeline';
+import { CONSOLIDATE_MARKER_KEY } from '../resolve/consolidate';
 import { LedgerRepo } from './repo';
 
 const LAST_NONCE_KEY = 'admin:last-nonce';
 const BACKFILL_STATE_KEY = 'backfill:state';
 const CHUNK_CHARS = 3000;
 
-export type AdminAction = { kind: 'export' | 'reset'; nonce: string };
+export type AdminAction = { kind: 'export' | 'reset' | 'relabel'; nonce: string };
 
 export function parseAdminAction(value: string | undefined): AdminAction | null {
-  const m = /^(export|reset):([A-Za-z0-9-]{4,64})$/.exec((value ?? '').trim());
+  const m = /^(export|reset|relabel):([A-Za-z0-9-]{4,64})$/.exec((value ?? '').trim());
   return m ? { kind: m[1] as AdminAction['kind'], nonce: m[2] } : null;
 }
 
@@ -35,6 +41,8 @@ export interface AdminDeps {
   getLastNonce: () => Promise<string | undefined>;
   setLastNonce: (nonce: string) => Promise<void>;
   clearBackfill: () => Promise<void>;
+  /** Lets the next consolidation run even though no subject is new. */
+  clearConsolidateMarker: () => Promise<void>;
   log: (line: string) => void;
 }
 
@@ -53,6 +61,12 @@ export async function runAdminTick(deps: AdminDeps): Promise<string> {
     deps.log(`LEDGER-RESET ${action.nonce} done`);
     return 'reset';
   }
+  if (action.kind === 'relabel') {
+    await deps.repo.resetLabels(GO_LIVE_CONFIDENCE);
+    await deps.clearConsolidateMarker();
+    deps.log(`LEDGER-RELABEL ${action.nonce} done`);
+    return 'relabel';
+  }
   const dump = { ...(await deps.repo.exportAll()), jobs: await deps.repo.jobCounts() };
   for (const line of exportChunks(action.nonce, JSON.stringify(dump))) deps.log(line);
   return 'exported';
@@ -65,6 +79,7 @@ export async function onAdminTick(): Promise<void> {
     getLastNonce: () => kvs.get<string>(LAST_NONCE_KEY),
     setLastNonce: (nonce) => kvs.set(LAST_NONCE_KEY, nonce),
     clearBackfill: () => kvs.delete(BACKFILL_STATE_KEY),
+    clearConsolidateMarker: () => kvs.delete(CONSOLIDATE_MARKER_KEY),
     log: (line) => console.log(line),
   });
   if (result !== 'idle' && result !== 'already done') console.log('admin:', result);

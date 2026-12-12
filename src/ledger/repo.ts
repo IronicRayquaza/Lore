@@ -268,6 +268,22 @@ export class LedgerRepo {
     return Object.fromEntries(rows.map((r) => [r.state, num(r.n)]));
   }
 
+  /**
+   * Dev only: undoes all labelling so reconcile can run again without
+   * re-extracting. Removes edges and compared-pair markers, reopens closed
+   * decisions and restores each status from its confidence (keeps rejected).
+   */
+  async resetLabels(goLiveConfidence: number): Promise<void> {
+    await this.db.execute('DELETE FROM decision_edges');
+    await this.db.execute("DELETE FROM jobs WHERE source_ari LIKE 'pair:%'");
+    await this.db.execute('UPDATE decisions SET valid_to = NULL');
+    await this.db.execute(
+      `UPDATE decisions SET status = CASE WHEN confidence >= ? THEN 'confirmed' ELSE 'proposed' END
+       WHERE status <> 'rejected'`,
+      [goLiveConfidence],
+    );
+  }
+
   /** Dev only: empties every ledger table, so the next backfill starts clean. */
   async resetAll(): Promise<void> {
     for (const table of ['decision_edges', 'sources', 'decisions', 'subject_aliases', 'subjects', 'jobs']) {
