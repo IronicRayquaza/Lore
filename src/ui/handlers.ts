@@ -4,6 +4,7 @@ import Resolver from '@forge/resolver';
 import { isCurrent, type ContentDecision, type PrecedentActions } from '../../packages/schema';
 import { createMockActions } from '../agent/mock';
 import { createSeedLedger } from '../agent/mock/seed-ledger';
+import { issueAri, pageAri } from '../ingest/aris';
 import { badgeFor, byUrgency, type Badge, type IssueDecisions, type PageDecisions, type ShownDecision } from './format';
 import { linkedPageIds } from './linked-pages';
 
@@ -22,7 +23,7 @@ interface ContentContext {
 export function pageAriOf(context: ContentContext): string | null {
   const content = context.extension?.content;
   if (!context.cloudId || !content?.id || content.type !== 'page') return null;
-  return `ari:cloud:confluence:${context.cloudId}:page/${content.id}`;
+  return pageAri(context.cloudId, content.id);
 }
 
 /** Fills the badge under the page title. Runs on every page view. */
@@ -82,7 +83,7 @@ export async function getIssueDecisions(context: IssueContext): Promise<IssueDec
   if (!cloudId || !issueId) throw new Error('issue panel: no issue in the Forge context');
 
   const [madeHere, links] = await Promise.all([
-    decisionsIn(`ari:cloud:jira:${cloudId}:issue/${issueId}`),
+    decisionsIn(issueAri(cloudId, issueId)),
     // A failed lookup must not look like "no decisions".
     linkedPageIds(String(issueId), siteUrl).catch((error: unknown) => {
       console.error('issue panel: linked pages failed', error);
@@ -90,7 +91,7 @@ export async function getIssueDecisions(context: IssueContext): Promise<IssueDec
     }),
   ]);
   const perPage = await Promise.all(
-    (links ?? []).map((id) => decisionsIn(`ari:cloud:confluence:${cloudId}:page/${id}`)),
+    (links ?? []).map((id) => decisionsIn(pageAri(cloudId, id))),
   );
   return {
     // One decision can be found on several pages.

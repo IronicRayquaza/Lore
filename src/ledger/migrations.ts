@@ -1,8 +1,8 @@
 // Forge SQL schema migrations for the M4 ledger (Member A).
 //
 // Rules: one statement per entry (Forge SQL runs one statement per query);
-// append only, never edit or reorder a shipped entry; every statement must be
-// safe to re-run. Forge SQL has no foreign keys, so LedgerRepo keeps the
+// append only, never edit or reorder a shipped entry. The runner records each
+// applied name in __migrations, so an entry runs once per installation. Forge SQL has no foreign keys, so LedgerRepo keeps the
 // relationships. Times are epoch milliseconds (BIGINT) and become ISO strings
 // in the contract types.
 import { migrationRunner } from '@forge/sql';
@@ -94,6 +94,8 @@ export const MIGRATIONS: ReadonlyArray<readonly [string, string]> = [
       UNIQUE KEY uq_jobs_source_version (source_ari, version)
     )`,
   ],
+  // The migration runner records each name, so this ALTER runs once.
+  ['v007_decisions_owner_name', 'ALTER TABLE decisions ADD COLUMN owner_name VARCHAR(200) NULL'],
 ];
 
 /** Applies pending migrations and returns the names of all applied ones. */

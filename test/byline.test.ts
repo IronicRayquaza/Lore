@@ -118,8 +118,9 @@ describe('helpers', () => {
     expect(pageAriOf({ cloudId: 'c1', extension: { content: { id: '12', type: 'page' } } })).toBe(want);
   });
 
-  it('looks real owners up by account id', () => {
+  it('prefers the account, then the name in the source', () => {
     expect(ownerOf({ ownerAri: 'ari:cloud:identity::user/712020:abc-1' })).toEqual({ accountId: '712020:abc-1' });
+    expect(ownerOf({ ownerAri: null, ownerName: 'Asha Rao' })).toEqual({ name: 'Asha Rao' });
     expect(ownerOf({ ownerAri: null })).toBeNull();
   });
 });

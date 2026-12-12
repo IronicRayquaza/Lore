@@ -110,11 +110,9 @@ export function longDate(timestamp: string): string {
 
 export type Owner = { accountId: string } | { name: string } | null;
 
-/** Sample owners are made up, so they are shown by name, not looked up. */
-export function ownerOf(decision: Pick<Decision, 'ownerAri'>): Owner {
-  const id = /^ari:cloud:identity::user\/(.+)$/.exec(decision.ownerAri ?? '')?.[1];
-  if (!id) return null;
-  if (!id.startsWith('mock-')) return { accountId: id };
-  const words = id.slice('mock-'.length).split('-');
-  return { name: words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') };
+/** An account when there is one, else the name written in the source. */
+export function ownerOf(decision: Pick<Decision, 'ownerAri' | 'ownerName'>): Owner {
+  const accountId = /^ari:cloud:identity::user\/(.+)$/.exec(decision.ownerAri ?? '')?.[1];
+  if (accountId) return { accountId };
+  return decision.ownerName ? { name: decision.ownerName } : null;
 }

@@ -36,6 +36,7 @@ interface DecisionRow {
   rationale: string;
   quote: string;
   owner_ari: string | null;
+  owner_name: string | null;
   confidence: number | string;
   status: DecisionStatus;
   valid_from: number | string;
@@ -82,6 +83,8 @@ export interface NewDecision {
   /** At most 280 characters; the extractor trims it. */
   quote: string;
   ownerAri: string | null;
+  /** Owner's name as written in the source, when there is no account. */
+  ownerName?: string | null;
   confidence: number;
   status: DecisionStatus;
   /** ISO timestamp of when the decision was made. */
@@ -99,7 +102,17 @@ export interface NewEdge {
   confidence: number;
 }
 
-export type JobState = 'running' | 'done' | 'skipped' | 'failed';
+/**
+ * running: claimed. done: processed. skipped: nothing to extract.
+ * deferred: waiting for the LLM to be enabled or the daily cap to reset.
+ * failed: an error; retried like deferred.
+ */
+export type JobState = 'running' | 'done' | 'skipped' | 'deferred' | 'failed';
+
+export interface JobRef {
+  sourceAri: string;
+  version: number;
+}
 
 export interface Conflict {
   edge: Edge;
@@ -241,8 +254,8 @@ export class LedgerRepo {
     const now = this.now();
     await this.db.execute(
       `INSERT INTO decisions
-         (id, subject_id, choice, rationale, quote, owner_ari, confidence, status, valid_from, valid_to, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+         (id, subject_id, choice, rationale, quote, owner_ari, owner_name, confidence, status, valid_from, valid_to, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
       [
         id,
         input.subjectId,
@@ -250,6 +263,7 @@ export class LedgerRepo {
         input.rationale,
         input.quote,
         input.ownerAri,
+        input.ownerName ?? null,
         input.confidence,
         input.status,
         toMs(input.validFrom),
@@ -417,17 +431,41 @@ export class LedgerRepo {
   // ---- Jobs (ingest log, dedupe on source + version) ----
 
   /**
-   * Claims a source version for processing. Returns false when it was already
-   * claimed, which is how M1 skips duplicate events. A null version is stored as 0.
+   * Claims a source version for processing. Returns false when it is already
+   * claimed, running or finished, which is how M1 skips duplicate events.
+   * Deferred and failed jobs can be claimed again. A null version is stored as 0.
    */
   async claimJob(sourceAri: string, version: number | null): Promise<boolean> {
     const now = this.now();
-    const affected = await this.db.execute(
+    const inserted = await this.db.execute(
       `INSERT IGNORE INTO jobs (id, source_ari, version, state, error, tokens_used, created_at, updated_at)
        VALUES (?, ?, ?, 'running', NULL, 0, ?, ?)`,
       [this.newId(), sourceAri, version ?? 0, now, now],
     );
-    return affected > 0;
+    if (inserted > 0) return true;
+    const reclaimed = await this.db.execute(
+      `UPDATE jobs SET state = 'running', error = NULL, updated_at = ?
+       WHERE source_ari = ? AND version = ? AND state IN ('deferred', 'failed')`,
+      [now, sourceAri, version ?? 0],
+    );
+    return reclaimed > 0;
+  }
+
+  /** Jobs in a state, oldest first (used to requeue deferred and failed work). */
+  async listJobs(state: JobState, limit = 50): Promise<JobRef[]> {
+    const rows = await this.db.select<{ source_ari: string; version: number | string }>(
+      `SELECT source_ari, version FROM jobs WHERE state = ? ORDER BY created_at LIMIT ${clampLimit(limit)}`,
+      [state],
+    );
+    return rows.map((r) => ({ sourceAri: r.source_ari, version: num(r.version) }));
+  }
+
+  async jobState(sourceAri: string, version: number | null): Promise<JobState | null> {
+    const rows = await this.db.select<{ state: JobState }>(
+      'SELECT state FROM jobs WHERE source_ari = ? AND version = ?',
+      [sourceAri, version ?? 0],
+    );
+    return rows[0]?.state ?? null;
   }
 
   async finishJob(
@@ -483,6 +521,7 @@ export class LedgerRepo {
       rationale: row.rationale,
       quote: row.quote,
       ownerAri: row.owner_ari,
+      ownerName: row.owner_name ?? null,
       confidence: num(row.confidence),
       status: row.status,
       validFrom: iso(row.valid_from),
