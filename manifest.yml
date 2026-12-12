@@ -52,6 +52,11 @@ modules:
     - key: ledger-migrate-schedule
       function: enqueue-migrate
       interval: hour
+    # Dev only: runs an export or reset when the Forge variable ADMIN_ACTION
+    # holds a new "export:<nonce>" / "reset:<nonce>" (src/ledger/admin.ts).
+    - key: ledger-admin-schedule
+      function: ledger-admin-fn
+      interval: fiveMinute
 
   # Async queues keep slow work off the triggering call.
   consumer:
@@ -223,6 +228,8 @@ modules:
     - key: ingest-reconcile
       handler: ingest/handlers.onReconcileJob
       timeoutSeconds: 900
+    - key: ledger-admin-fn
+      handler: ledger/admin.onAdminTick
     - key: enqueue-migrate
       handler: ledger/handlers.onInstall
     - key: ledger-migrate

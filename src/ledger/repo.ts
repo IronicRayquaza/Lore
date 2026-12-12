@@ -245,6 +245,29 @@ export class LedgerRepo {
     await this.db.execute('DELETE FROM subjects WHERE id = ?', [dropId]);
   }
 
+  /** Everything in the ledger, for the dev export (eval, T20). */
+  async exportAll(): Promise<{ subjects: Subject[]; decisions: Decision[]; edges: Edge[] }> {
+    const subjects = await this.loadSubjects('SELECT * FROM subjects ORDER BY created_at');
+    const decisions = await this.loadDecisions('SELECT * FROM decisions ORDER BY valid_from, created_at');
+    const edges = (await this.db.select<EdgeRow>('SELECT * FROM decision_edges ORDER BY classified_at')).map(toEdge);
+    return { subjects, decisions, edges };
+  }
+
+  /** Job counts by state, for the dev export. */
+  async jobCounts(): Promise<Record<string, number>> {
+    const rows = await this.db.select<{ state: string; n: number | string }>(
+      "SELECT state, COUNT(*) AS n FROM jobs WHERE source_ari NOT LIKE 'pair:%' GROUP BY state",
+    );
+    return Object.fromEntries(rows.map((r) => [r.state, num(r.n)]));
+  }
+
+  /** Dev only: empties every ledger table, so the next backfill starts clean. */
+  async resetAll(): Promise<void> {
+    for (const table of ['decision_edges', 'sources', 'decisions', 'subject_aliases', 'subjects', 'jobs']) {
+      await this.db.execute(`DELETE FROM ${table}`);
+    }
+  }
+
   /** Subjects with two or more current decisions, i.e. something to compare. */
   async subjectsWithSeveralCurrent(limit = 50): Promise<string[]> {
     const rows = await this.db.select<{ subject_id: string }>(
