@@ -234,6 +234,26 @@ export class LedgerRepo {
     );
   }
 
+  /**
+   * Moves everything from one subject onto another and removes the empty one
+   * (two jobs can create the same subject at once). Decisions keep their history.
+   */
+  async mergeSubjects(keepId: string, dropId: string): Promise<void> {
+    if (keepId === dropId) return;
+    await this.db.execute('UPDATE decisions SET subject_id = ? WHERE subject_id = ?', [keepId, dropId]);
+    await this.db.execute('UPDATE subject_aliases SET subject_id = ? WHERE subject_id = ?', [keepId, dropId]);
+    await this.db.execute('DELETE FROM subjects WHERE id = ?', [dropId]);
+  }
+
+  /** Subjects with two or more current decisions, i.e. something to compare. */
+  async subjectsWithSeveralCurrent(limit = 50): Promise<string[]> {
+    const rows = await this.db.select<{ subject_id: string }>(
+      `SELECT subject_id FROM decisions WHERE valid_to IS NULL AND ${NOT_REJECTED}
+       GROUP BY subject_id HAVING COUNT(*) > 1 ORDER BY subject_id LIMIT ${clampLimit(limit)}`,
+    );
+    return rows.map((r) => r.subject_id);
+  }
+
   async listSubjects(limit = 200): Promise<Subject[]> {
     return this.loadSubjects(
       `SELECT * FROM subjects ORDER BY canonical_name LIMIT ${clampLimit(limit)}`,

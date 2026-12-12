@@ -4,6 +4,7 @@ import type { ExtractionResult } from '../src/extract/extract';
 import type { SourceDocument } from '../src/ingest/fetch';
 import { processJob } from '../src/ingest/pipeline';
 import { LedgerRepo } from '../src/ledger/repo';
+import { reconcileSubject } from '../src/resolve/reconcile';
 import type { Classify } from '../src/resolve/supersede';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
 
@@ -54,7 +55,7 @@ function setup(opts: { enabled?: boolean; doc?: SourceDocument | null } = {}) {
   const extract = vi.fn<(doc: SourceDocument, known: string[]) => Promise<ExtractionResult>>(async () => extraction);
   const classify = vi.fn<Classify>(async () => ({ labels: [], tokens: 0 }));
   const fetchSource = vi.fn(async () => (opts.doc === undefined ? doc : opts.doc));
-  return { repo, budget, extract, classify, fetchSource, recorded, deps: { repo, budget, extract, classify, fetchSource } };
+  return { repo, budget, extract, classify, fetchSource, recorded, deps: { repo, budget, extract, fetchSource } };
 }
 
 describe('processJob', () => {
@@ -112,8 +113,8 @@ describe('processJob', () => {
     expect(await repo.jobState(ARI, null)).toBe('failed');
   });
 
-  it('supersedes an earlier decision end to end and counts both LLM calls', async () => {
-    const { repo, deps, recorded } = setup();
+  it('supersedes an earlier decision end to end: ingest both, then reconcile', async () => {
+    const { repo, deps, recorded, classify, budget } = setup();
     const page = 'ari:cloud:confluence:c1:page/7';
     const older: ExtractionResult = {
       decisions: [{ ...extraction.decisions[0], choice: 'Postgres', decidedAt: '2026-09-14', quote: 'We will store sessions in Postgres.' }],
@@ -125,15 +126,17 @@ describe('processJob', () => {
     await processJob({ sourceAri: page, version: 1 }, deps);
 
     deps.extract.mockResolvedValueOnce({ ...extraction, decisions: [extraction.decisions[0]] });
-    deps.classify.mockImplementationOnce(async (_s, _incoming, existing) => ({
+    const outcome = await processJob({ sourceAri: ARI, version: null }, deps);
+    expect(outcome).toMatchObject({ status: 'done', tokens: 1100 });
+
+    const subject = await repo.findSubjectByAlias('session storage');
+    expect(outcome).toMatchObject({ subjectIds: [subject!.id] });
+    classify.mockImplementationOnce(async (_s, _incoming, existing) => ({
       labels: [{ existingId: existing[0].id, relation: 'SUPERSEDES', confidence: 0.92 }],
       tokens: 400,
     }));
-    const outcome = await processJob({ sourceAri: ARI, version: null }, deps);
-    expect(outcome).toMatchObject({ status: 'done', tokens: 1500 });
+    await reconcileSubject(subject!.id, { repo, classify, budget });
     expect(recorded).toEqual([900, 1100, 400]);
-
-    const subject = await repo.findSubjectByAlias('session storage');
     expect((await repo.current(subject!.id)).map((d) => d.choice)).toEqual(['Redis']);
     const known = deps.extract.mock.calls[1][1];
     expect(known).toEqual(['session storage']);
