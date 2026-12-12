@@ -54,6 +54,20 @@ modules:
       queue: migrate-queue
       function: ledger-migrate
 
+  # M6 badge under a Confluence page's title (Member B). The title here is the
+  # fallback; ui-byline-properties sets the real one per page.
+  confluence:contentBylineItem:
+    - key: decision-badge
+      title: Decisions
+      tooltip: Decisions on this page
+      resource: ui-byline
+      render: native
+      viewportSize: medium
+      resolver:
+        function: ui-resolver
+      dynamicProperties:
+        function: ui-byline-properties
+
   # M7 agent and M8 MCP server (Member B): both use the same actions.
   rovo:agent:
     - key: precedent-agent
@@ -97,6 +111,10 @@ modules:
   function:
     - key: agent-current-decision
       handler: agent/handlers.getCurrentDecision
+    - key: ui-resolver
+      handler: ui/handlers.resolver
+    - key: ui-byline-properties
+      handler: ui/handlers.bylineProperties
     - key: ingest-event
       handler: ingest/handlers.onProductEvent
     - key: ingest-backfill
@@ -109,6 +127,10 @@ modules:
     - key: ledger-migrate
       handler: ledger/handlers.onMigrate
       timeoutSeconds: 900
+
+resources:
+  - key: ui-byline
+    path: src/ui/byline.tsx
 
 permissions:
   scopes:
