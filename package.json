@@ -10,7 +10,8 @@
   "scripts": {
     "lint": "eslint . && forge lint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval": "node seed/eval.ts"
   },
   "dependencies": {
     "@forge/api": "^8.6.0",
