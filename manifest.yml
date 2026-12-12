@@ -39,6 +39,11 @@ modules:
     - key: backfill-schedule
       function: ingest-backfill
       interval: hour
+    # M4: minor-version deploys don't fire avi:forge:upgraded:app, so pending
+    # migrations are also applied hourly (already-applied ones are skipped).
+    - key: ledger-migrate-schedule
+      function: enqueue-migrate
+      interval: hour
 
   # Async queues keep slow work off the triggering call.
   consumer:
