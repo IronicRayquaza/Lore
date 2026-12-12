@@ -1,0 +1,107 @@
+// M6 Confluence badge: wording and rules shared by the badge function and the
+// popover. Type-only imports, so the popover bundle stays free of zod.
+import type { Decision, DecisionState } from '../../packages/schema';
+
+/** One decision found on the page, ready to show. */
+export interface PageDecision {
+  subject: string;
+  state: DecisionState;
+  decision: Decision;
+  supersededBy: Decision | null;
+  /** True when the replacement was itself replaced later. */
+  replacedAgain: boolean;
+  /** Current decisions that contradict this one; only for contested. */
+  rivals: Decision[];
+}
+
+export interface PageDecisions {
+  items: PageDecision[];
+  /** True while the data is the sample ledger, not the real one. */
+  sample: boolean;
+}
+
+export interface Badge {
+  title: string;
+  tooltip: string;
+  icon: string;
+}
+
+/** Most urgent first: the badge shows the first state found on the page. */
+const URGENCY: DecisionState[] = ['superseded', 'contested', 'pending-review', 'current', 'rejected'];
+
+const dot = (color: string) =>
+  `data:image/svg+xml;base64,${btoa(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="${color}"/></svg>`,
+  )}`;
+const GREY = dot('#8590A2');
+
+const BADGES: Record<DecisionState, Badge> = {
+  superseded: {
+    title: 'Decision: Superseded',
+    tooltip: 'A later decision replaced one on this page',
+    icon: dot('#C9372C'),
+  },
+  contested: {
+    title: 'Decision: Contested',
+    tooltip: 'Another current decision contradicts this page',
+    icon: dot('#CF9F02'),
+  },
+  'pending-review': {
+    title: 'Decision: In review',
+    tooltip: 'A decision on this page is waiting for its owner',
+    icon: dot('#CF9F02'),
+  },
+  current: {
+    title: 'Decision: Current',
+    tooltip: 'The decisions on this page still stand',
+    icon: dot('#22A06B'),
+  },
+  rejected: {
+    title: 'Decision: Rejected',
+    tooltip: 'The owner rejected the decision on this page',
+    icon: GREY,
+  },
+};
+
+const NO_DECISIONS: Badge = {
+  title: 'No decisions',
+  tooltip: 'Precedent found no decisions on this page',
+  icon: GREY,
+};
+
+export function badgeFor(states: DecisionState[]): Badge {
+  const top = URGENCY.find((s) => states.includes(s));
+  return top ? BADGES[top] : NO_DECISIONS;
+}
+
+/** Same order as the badge, so what it warns about is at the top. */
+export function byUrgency(a: PageDecision, b: PageDecision): number {
+  return URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state);
+}
+
+export const LOZENGES = {
+  superseded: { label: 'Superseded', appearance: 'danger' },
+  contested: { label: 'Contested', appearance: 'warning' },
+  'pending-review': { label: 'In review', appearance: 'warning' },
+  current: { label: 'Current', appearance: 'success' },
+  rejected: { label: 'Rejected', appearance: 'neutral' },
+} as const satisfies Record<DecisionState, { label: string; appearance: string }>;
+
+/** "2026-11-20T09:00:00.000Z" as "20 November 2026". */
+export function longDate(timestamp: string): string {
+  return new Date(timestamp).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export type Owner = { accountId: string } | { name: string } | null;
+
+/** An account when there is one, else the name written in the source. */
+export function ownerOf(decision: Pick<Decision, 'ownerAri' | 'ownerName'>): Owner {
+  const accountId = /^ari:cloud:identity::user\/(.+)$/.exec(decision.ownerAri ?? '')?.[1];
+  if (accountId) return { accountId };
+  return decision.ownerName ? { name: decision.ownerName } : null;
+}
