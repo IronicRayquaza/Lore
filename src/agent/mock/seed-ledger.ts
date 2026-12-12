@@ -43,6 +43,26 @@ const EDGE_TYPES: Record<string, EdgeType> = {
   contradicts: 'CONTRADICTS',
 };
 
+/** Other ways people name each subject; the engine learns these itself (T09). */
+const ALIASES: Record<string, string[]> = {
+  'session storage': ['session store', 'session table', 'user sessions', 'sessions'],
+  'calls between services': ['service calls', 'service communication', 'internal api', 'internal calls'],
+  'payment provider': ['payments', 'card payments', 'payment processor'],
+  'frontend framework': ['frontend', 'ui framework'],
+  'product search': ['search engine', 'search'],
+  'release schedule': ['releases', 'release', 'deploys'],
+  'build system': ['ci', 'builds'],
+  'product photo storage': ['product photos', 'image storage', 'image uploads', 'photo storage'],
+  'log format': ['logs', 'logging'],
+  'storing money amounts': ['money amounts', 'prices', 'refund amounts'],
+  'public api rate limit': ['api rate limit', 'rate limit', 'rate limiting'],
+  'error tracking': ['error reporting'],
+  'how long we keep orders': ['order retention', 'data retention', 'keep orders'],
+  'feature flags': ['feature toggles'],
+  'seller account login': ['seller login', 'seller sign-in'],
+  'supported browsers': ['browser support', 'browsers'],
+};
+
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 const morning = (date: string) => `${date}T09:00:00.000Z`;
 
@@ -100,7 +120,7 @@ export function createSeedLedger(): MockLedger {
       subjects.set(subjectId, {
         id: subjectId,
         canonicalName: answer.subject,
-        aliases: [answer.subject.toLowerCase()],
+        aliases: [answer.subject.toLowerCase(), ...(ALIASES[answer.subject.toLowerCase()] ?? [])],
         createdAt: at,
       });
     }
