@@ -95,6 +95,17 @@ modules:
       resolver:
         function: ui-resolver
 
+  # M6 Decision Map (Member B): a full page under Apps in Confluence. Its files
+  # are built by npm ci or npm run build; see static/decision-map/README.md.
+  confluence:globalPage:
+    - key: decision-map
+      title: Decision Map
+      route: decision-map
+      icon: resource:ui-icons;decision.svg
+      resource: ui-decision-map
+      resolver:
+        function: ui-resolver
+
   # M7 agent and M8 MCP server (Member B): both use the same actions. The
   # agent's know-how is in skills/precedent/SKILL.md; its prompt is only its role.
   rovo:agent:
@@ -241,6 +252,8 @@ resources:
     path: src/ui/byline.tsx
   - key: ui-issue-panel
     path: src/ui/issue-panel.tsx
+  - key: ui-decision-map
+    path: static/decision-map/build
   - key: ui-icons
     path: static/icons
 

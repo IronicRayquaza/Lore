@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { actions } from '../src/agent/actions';
+import { getAtRisk, getMapSubjects, getSubjectTimeline } from '../src/ui/decision-map';
+import { filterSubjects, type Filter } from '../static/decision-map/src/filter';
+
+const steps = async (subject: string) =>
+  (await getSubjectTimeline(subject))?.items.map((i) => `${i.state}: ${i.decision.choice}`);
+
+describe('decision map', () => {
+  it('lists every subject with what stands today', async () => {
+    const { subjects, sample } = await getMapSubjects();
+    expect(sample).toBe(true);
+    expect(subjects).toHaveLength(16);
+    expect(subjects.find((s) => s.name.toLowerCase() === 'session storage')).toMatchObject({
+      current: expect.arrayContaining(['Redis']),
+      changed: true,
+      contested: false,
+    });
+    expect(subjects.map((s) => s.contested).indexOf(false)).toBe(2);
+  });
+
+  it('shows a confirmed choice once', async () => {
+    const { subjects } = await getMapSubjects();
+    expect(subjects.find((s) => s.name.toLowerCase() === 'payment provider')?.current).toEqual(['Adyen']);
+  });
+
+  it('shows a subject newest first, with what replaced what', async () => {
+    const timeline = await getSubjectTimeline('release schedule');
+    expect(timeline?.items).toMatchObject([
+      { state: 'current', relations: [{ type: 'REFINES', choice: 'After every merge' }] },
+      { state: 'current', relations: [{ type: 'SUPERSEDES', choice: 'Weekly, every Thursday' }] },
+      { state: 'superseded', relations: [] },
+    ]);
+  });
+
+  it('marks both sides of a contradiction', async () => {
+    expect(await steps('public API rate limit')).toEqual([
+      expect.stringMatching(/^contested: 600/),
+      expect.stringMatching(/^contested: 100/),
+    ]);
+  });
+
+  it('agrees with the action layer on every state', async () => {
+    const { subjects } = await getMapSubjects();
+    for (const { name } of subjects) {
+      for (const { decision, state } of (await getSubjectTimeline(name))!.items) {
+        const { items } = await actions.getDecisionsForContent({ ari: decision.sources[0]!.ari });
+        expect(items.find((i) => i.decision.id === decision.id)?.state).toBe(state);
+      }
+    }
+  });
+
+  it('lists the work at risk from a replaced decision', async () => {
+    const { items } = await getAtRisk('session-postgres');
+    expect(items.map((i) => i.title)).toEqual([
+      expect.stringContaining('LUMEN-1'),
+      expect.stringContaining('LUMEN-2'),
+    ]);
+  });
+
+  it('returns nothing for a subject that is gone', async () => {
+    expect(await getSubjectTimeline('office plants')).toBeNull();
+  });
+});
+
+describe('subject filter', () => {
+  const names = async (query: string, filter: Filter) =>
+    filterSubjects((await getMapSubjects()).subjects, query, filter).map((s) => s.name.toLowerCase());
+
+  it('finds a subject by another name or by what stands today', async () => {
+    expect(await names('Session Table', 'all')).toEqual(['session storage']);
+    expect(await names('redis', 'all')).toContain('session storage');
+  });
+
+  it('keeps contested or changed subjects', async () => {
+    expect(await names('', 'contested')).toContain('public api rate limit');
+    expect(await names('', 'changed')).toHaveLength(6);
+    expect(await names('', 'changed')).toContain('session storage');
+  });
+});
