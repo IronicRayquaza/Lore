@@ -73,4 +73,12 @@ describe('ledger admin', () => {
     expect(await repo.exportAll()).toEqual({ subjects: [], decisions: [], edges: [] });
     expect(await runAdminTick(deps(repo, undefined))).toBe('idle');
   });
+
+  it('treats the same nonce with a different action as a new request', async () => {
+    const repo = await seeded();
+    let last: string | undefined;
+    const shared = { getLastNonce: async () => last, setLastNonce: async (n: string) => void (last = n) };
+    expect(await runAdminTick({ ...deps(repo, 'reset:run2'), ...shared })).toBe('reset');
+    expect(await runAdminTick({ ...deps(repo, 'export:run2'), ...shared })).toBe('exported');
+  });
 });

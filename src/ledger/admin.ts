@@ -42,8 +42,10 @@ export interface AdminDeps {
 export async function runAdminTick(deps: AdminDeps): Promise<string> {
   const action = parseAdminAction(deps.action);
   if (!action) return 'idle';
-  if ((await deps.getLastNonce()) === action.nonce) return 'already done';
-  await deps.setLastNonce(action.nonce);
+  // Remember the whole action: "reset:run2" and "export:run2" are different requests.
+  const done = `${action.kind}:${action.nonce}`;
+  if ((await deps.getLastNonce()) === done) return 'already done';
+  await deps.setLastNonce(done);
 
   if (action.kind === 'reset') {
     await deps.repo.resetAll();
