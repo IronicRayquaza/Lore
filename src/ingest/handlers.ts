@@ -2,6 +2,7 @@
 import { Queue } from '@forge/events';
 import type { AsyncEvent } from '@forge/events';
 import { createBudget, settingsFromEnv } from '../extract/budget';
+import { runMigrations } from '../ledger/migrations';
 import { LedgerRepo } from '../ledger/repo';
 import { kvs } from '@forge/kvs';
 import { CONSOLIDATE_MARKER_KEY, consolidateSubjects } from '../resolve/consolidate';
@@ -51,6 +52,9 @@ export async function onBackfill(_event?: Obj, context?: Obj): Promise<void> {
     console.warn('ingest: backfill skipped, no site in context');
     return;
   }
+  // Tables must exist before any job uses them (e.g. llm_budget for the cap);
+  // already-applied migrations are skipped, so this is cheap.
+  await runMigrations();
   const jobs = await backfillTick(cloudId, configFromEnv());
 
   // Retries and the sweep can call the LLM, so they only run while it is on.
