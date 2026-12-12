@@ -33,8 +33,7 @@
         "We already run Postgres and know how to back it up, so there is nothing new to operate."
       ],
       "links": ["session-index", "session-cleanup"],
-      "stale": true,
-      "decision": { "subject": "session storage", "choice": "Postgres", "relation": "new" }
+      "stale": true
     },
     {
       "id": "rpc-rest", "type": "page", "title": "Architecture meeting notes, 16 September", "date": "2026-09-16", "owner": "Asha Rao",
@@ -43,8 +42,7 @@
         "We agreed that our services will call each other over REST with JSON. Everyone knows it and our tools support it.",
         "Next meeting in two weeks."
       ],
-      "links": ["pricing-client"],
-      "decision": { "subject": "calls between services", "choice": "REST with JSON", "relation": "new" }
+      "links": ["pricing-client"]
     },
     {
       "id": "payments-stripe", "type": "page", "title": "Payments kickoff notes", "date": "2026-09-18", "owner": "Dana Weiss",
@@ -53,16 +51,14 @@
         "Decision: we use Stripe as our payment provider. It was the quickest to set up in our trial.",
         "Dana will open the account this week."
       ],
-      "links": ["payment-setup", "payment-webhooks"],
-      "decision": { "subject": "payment provider", "choice": "Stripe", "relation": "new" }
+      "links": ["payment-setup", "payment-webhooks"]
     },
     {
       "id": "frontend-react", "type": "page", "title": "ADR-002: Frontend framework", "date": "2026-09-21", "owner": "Tom Okafor",
       "text": [
         "The shop and the seller dashboard use different frontend code today.",
         "We will build both with React. Most of the team has used it and hiring is easier."
-      ],
-      "decision": { "subject": "frontend framework", "choice": "React", "relation": "new" }
+      ]
     },
     {
       "id": "search-postgres", "type": "page", "title": "Product search plan", "date": "2026-09-23", "owner": "Chen Li",
@@ -70,13 +66,11 @@
         "Customers need to search about 40,000 products by name and description.",
         "We will use the full-text search built into Postgres for product search. It is good enough at this size and needs no extra system."
       ],
-      "links": ["search-synonyms"],
-      "decision": { "subject": "product search", "choice": "Postgres full-text search", "relation": "new" }
+      "links": ["search-synonyms"]
     },
     {
       "id": "noise-backup", "type": "comment", "issue": "session-index", "date": "2026-09-25", "owner": "Ben Ortiz",
-      "text": ["The Postgres backup finished this morning, so it's safe to run the index change now."],
-      "decision": null
+      "text": ["The Postgres backup finished this morning, so it's safe to run the index change now."]
     },
     {
       "id": "release-weekly", "type": "page", "title": "How we release", "date": "2026-09-28", "owner": "Tom Okafor",
@@ -84,13 +78,11 @@
         "We release once a week, every Thursday at 10:00.",
         "Support asked for a fixed time so they can prepare. Anything merged after Wednesday evening waits for the next week."
       ],
-      "links": ["release-pain"],
-      "decision": { "subject": "release schedule", "choice": "Weekly, every Thursday", "relation": "new" }
+      "links": ["release-pain"]
     },
     {
       "id": "ci-github", "type": "comment", "issue": "ci-slow", "date": "2026-09-30", "owner": "Tom Okafor",
-      "text": ["We're moving all builds to GitHub Actions and switching the old build server off at the end of October. Our code is already on GitHub and we won't have to look after a server."],
-      "decision": { "subject": "build system", "choice": "GitHub Actions", "relation": "new" }
+      "text": ["We're moving all builds to GitHub Actions and switching the old build server off at the end of October. Our code is already on GitHub and we won't have to look after a server."]
     },
     {
       "id": "images-disk", "type": "page", "title": "Product photos: first version", "date": "2026-10-02", "owner": "Chen Li",
@@ -98,18 +90,15 @@
         "Sellers want to add photos to their products.",
         "For the first version we save product photos on the disk of the app servers. It is the simplest thing that works for the launch."
       ],
-      "links": ["image-uploads", "image-disk"],
-      "decision": { "subject": "product photo storage", "choice": "App server disk", "relation": "new" }
+      "links": ["image-uploads", "image-disk"]
     },
     {
       "id": "logs-json", "type": "comment", "issue": "log-format", "date": "2026-10-06", "owner": "Ben Ortiz",
-      "text": ["Agreed with the team: every service writes its logs as JSON, one object per line. Then we can search them all the same way."],
-      "decision": { "subject": "log format", "choice": "JSON, one object per line", "relation": "new" }
+      "text": ["Agreed with the team: every service writes its logs as JSON, one object per line. Then we can search them all the same way."]
     },
     {
       "id": "money-cents", "type": "comment", "issue": "rounding-bug", "date": "2026-10-08", "owner": "Dana Weiss",
-      "text": ["Found it: we add prices as decimals and they round differently. From now on we store every amount of money as a whole number of cents."],
-      "decision": { "subject": "storing money amounts", "choice": "Whole number of cents", "relation": "new" }
+      "text": ["Found it: we add prices as decimals and they round differently. From now on we store every amount of money as a whole number of cents."]
     },
     {
       "id": "rate-100", "type": "page", "title": "Public API limits", "date": "2026-10-12", "owner": "Ben Ortiz",
@@ -118,18 +107,15 @@
         "Each customer can make 100 requests per minute. This protects the database that the shop itself uses.",
         "Requests over the limit get a 429 error."
       ],
-      "links": ["rate-limit"],
-      "decision": { "subject": "public API rate limit", "choice": "100 requests per minute per customer", "relation": "new" }
+      "links": ["rate-limit"]
     },
     {
       "id": "errors-sentry", "type": "comment", "issue": "error-tracking", "date": "2026-10-15", "owner": "Tom Okafor",
-      "text": ["We've picked Sentry for error tracking, in the shop and in the seller dashboard. It groups repeated errors, which the other tool didn't."],
-      "decision": { "subject": "error tracking", "choice": "Sentry", "relation": "new" }
+      "text": ["We've picked Sentry for error tracking, in the shop and in the seller dashboard. It groups repeated errors, which the other tool didn't."]
     },
     {
       "id": "noise-question", "type": "comment", "issue": "search-quality", "date": "2026-10-19", "owner": "Dana Weiss",
-      "text": ["Should we look at a separate search engine for this? I don't know how much work that would be. Chen, what do you think?"],
-      "decision": null
+      "text": ["Should we look at a separate search engine for this? I don't know how much work that would be. Chen, what do you think?"]
     },
     {
       "id": "orders-7-years", "type": "page", "title": "How long we keep customer data", "date": "2026-10-21", "owner": "Asha Rao",
@@ -137,13 +123,11 @@
         "This page lists how long we keep each kind of data.",
         "We keep orders for 7 years, because our accountants need them for tax checks."
       ],
-      "links": ["order-cleanup"],
-      "decision": { "subject": "how long we keep orders", "choice": "7 years", "relation": "new" }
+      "links": ["order-cleanup"]
     },
     {
       "id": "flags-tool", "type": "comment", "issue": "feature-flags", "date": "2026-10-26", "owner": "Chen Li",
-      "text": ["Decision after the trial: we use LaunchDarkly for feature flags and won't build our own. Building one would take a month we don't have."],
-      "decision": { "subject": "feature flags", "choice": "LaunchDarkly", "relation": "new" }
+      "text": ["Decision after the trial: we use LaunchDarkly for feature flags and won't build our own. Building one would take a month we don't have."]
     },
     {
       "id": "noise-status", "type": "page", "title": "Weekly update, 30 October", "date": "2026-10-30", "owner": "Tom Okafor",
@@ -151,8 +135,7 @@
         "The seller dashboard is about 70% done and the photo upload works on staging.",
         "Two people are on holiday next week, so expect slower reviews.",
         "The old build server is off."
-      ],
-      "decision": null
+      ]
     },
     {
       "id": "rpc-grpc", "type": "page", "title": "ADR-003: gRPC for internal calls", "date": "2026-11-02", "owner": "Chen Li",
@@ -161,102 +144,84 @@
         "Services now call each other with gRPC instead of REST. The shared contract catches a breaking change when we build, not in production.",
         "REST stays for the public API only."
       ],
-      "links": ["pricing-client"],
-      "decision": { "subject": "calls between services", "choice": "gRPC", "relation": "supersedes", "target": "rpc-rest" }
+      "links": ["pricing-client"]
     },
     {
       "id": "login-second-step", "type": "comment", "issue": "seller-login", "date": "2026-11-04", "owner": "Asha Rao",
-      "text": ["We will require a second login step for every seller account, starting 1 December. A stolen password alone must not be enough. Customers can turn it on if they want it."],
-      "decision": { "subject": "seller account login", "choice": "Required second login step", "relation": "new" }
+      "text": ["We will require a second login step for every seller account, starting 1 December. A stolen password alone must not be enough. Customers can turn it on if they want it."]
     },
     {
       "id": "logs-json-again", "type": "comment", "issue": "log-format", "date": "2026-11-06", "owner": "Chen Li",
-      "text": ["Someone asked if the new photo service can write plain text logs. No, we're sticking with JSON logs for every service, same as we agreed in October."],
-      "decision": { "subject": "log format", "choice": "JSON, one object per line", "relation": "reaffirms", "target": "logs-json" }
+      "text": ["Someone asked if the new photo service can write plain text logs. No, we're sticking with JSON logs for every service, same as we agreed in October."]
     },
     {
       "id": "payments-adyen", "type": "comment", "issue": "payment-fees", "date": "2026-11-09", "owner": "Dana Weiss",
-      "text": ["We're switching card payments from Stripe to Adyen. Most of our customers pay with European cards and Adyen costs us about a third less for those. The contract is signed and we move over in December."],
-      "decision": { "subject": "payment provider", "choice": "Adyen", "relation": "supersedes", "target": "payments-stripe" }
+      "text": ["We're switching card payments from Stripe to Adyen. Most of our customers pay with European cards and Adyen costs us about a third less for those. The contract is signed and we move over in December."]
     },
     {
       "id": "search-opensearch", "type": "comment", "issue": "search-quality", "date": "2026-11-12", "owner": "Chen Li",
-      "text": ["I tested both on our real products. The search in Postgres can't handle typos well, so catalog search moves to OpenSearch. I'm starting on it this sprint."],
-      "decision": { "subject": "product search", "choice": "OpenSearch", "relation": "supersedes", "target": "search-postgres" }
+      "text": ["I tested both on our real products. The search in Postgres can't handle typos well, so catalog search moves to OpenSearch. I'm starting on it this sprint."]
     },
     {
       "id": "images-object-storage", "type": "comment", "issue": "image-disk", "date": "2026-11-16", "owner": "Ben Ortiz",
-      "text": ["The disks will be full in two weeks. New and existing seller images go to Amazon S3, and we stop saving them on the app servers. I'll copy the old files over this weekend."],
-      "decision": { "subject": "product photo storage", "choice": "Amazon S3", "relation": "supersedes", "target": "images-disk" }
+      "text": ["The disks will be full in two weeks. New and existing seller images go to Amazon S3, and we stop saving them on the app servers. I'll copy the old files over this weekend."]
     },
     {
       "id": "noise-proposal", "type": "comment", "issue": "checkout-latency", "date": "2026-11-18", "owner": "Tom Okafor",
-      "text": ["One idea would be to make the checkout page static and load the basket later. I haven't tried it yet and I'm not sure it would help. Just writing it down."],
-      "decision": null
+      "text": ["One idea would be to make the checkout page static and load the basket later. I haven't tried it yet and I'm not sure it would help. Just writing it down."]
     },
     {
       "id": "session-redis", "type": "comment", "issue": "checkout-latency", "date": "2026-11-20", "owner": "Ben Ortiz",
-      "text": ["The session table is our busiest table at peak, and that is what slows checkout down. We're moving the session store to Redis from next sprint. Postgres can't keep up with that many writes."],
-      "decision": { "subject": "session storage", "choice": "Redis", "relation": "supersedes", "target": "session-postgres" }
+      "text": ["The session table is our busiest table at peak, and that is what slows checkout down. We're moving the session store to Redis from next sprint. Postgres can't keep up with that many writes."]
     },
     {
       "id": "release-on-merge", "type": "comment", "issue": "release-pain", "date": "2026-11-23", "owner": "Tom Okafor",
-      "text": ["We talked to support and they're fine with it: no more Thursday releases. Every change goes live as soon as it is merged and the tests pass. Small releases are easier to fix."],
-      "decision": { "subject": "release schedule", "choice": "After every merge", "relation": "supersedes", "target": "release-weekly" }
+      "text": ["We talked to support and they're fine with it: no more Thursday releases. Every change goes live as soon as it is merged and the tests pass. Small releases are easier to fix."]
     },
     {
       "id": "rpc-deadline", "type": "comment", "issue": "checkout-outage", "date": "2026-11-27", "owner": "Chen Li",
-      "text": ["Checkout waited forever for an answer that never came. Every gRPC call between our services must now set a time limit, 2 seconds unless there's a good reason."],
-      "decision": { "subject": "calls between services", "choice": "2 second time limit on every gRPC call", "relation": "refines", "target": "rpc-grpc" }
+      "text": ["Checkout waited forever for an answer that never came. Every gRPC call between our services must now set a time limit, 2 seconds unless there's a good reason."]
     },
     {
       "id": "money-cents-again", "type": "page", "title": "Refunds: how amounts work", "date": "2026-11-30", "owner": "Dana Weiss",
       "text": [
         "A refund can cover a whole order or single lines.",
         "Refund amounts follow the rule we already have: all money is stored as a whole number of cents. We looked at decimals again for refunds and saw no reason to change."
-      ],
-      "decision": { "subject": "storing money amounts", "choice": "Whole number of cents", "relation": "reaffirms", "target": "money-cents" }
+      ]
     },
     {
       "id": "session-expiry", "type": "comment", "issue": "session-cleanup", "date": "2026-12-01", "owner": "Ben Ortiz",
-      "text": ["With sessions in Redis we don't need a cleanup job. Redis removes each session by itself after 30 minutes without activity. That's the limit we agreed with support."],
-      "decision": { "subject": "session storage", "choice": "Sessions expire after 30 minutes without activity", "relation": "refines", "target": "session-redis" }
+      "text": ["With sessions in Redis we don't need a cleanup job. Redis removes each session by itself after 30 minutes without activity. That's the limit we agreed with support."]
     },
     {
       "id": "rate-600", "type": "comment", "issue": "rate-limit", "date": "2026-12-03", "owner": "Dana Weiss",
-      "text": ["I told both partners that the API limit is 600 requests a minute for every customer. They need it for their morning sync."],
-      "decision": { "subject": "public API rate limit", "choice": "600 requests per minute per customer", "relation": "contradicts", "target": "rate-100" }
+      "text": ["I told both partners that the API limit is 600 requests a minute for every customer. They need it for their morning sync."]
     },
     {
       "id": "orders-2-years", "type": "comment", "issue": "order-cleanup", "date": "2026-12-04", "owner": "Tom Okafor",
-      "text": ["To keep the order list fast, we only keep orders for 2 years and delete anything older. I'll write the delete job next week."],
-      "decision": { "subject": "how long we keep orders", "choice": "2 years", "relation": "contradicts", "target": "orders-7-years" }
+      "text": ["To keep the order list fast, we only keep orders for 2 years and delete anything older. I'll write the delete job next week."]
     },
     {
       "id": "release-holiday", "type": "page", "title": "Holiday plan 2026", "date": "2026-12-07", "owner": "Tom Okafor",
       "text": [
         "The office is closed from 24 December to 1 January. Asha and Ben are on call.",
         "We still release after every merge, with one exception: nothing goes live between 18 December and 2 January."
-      ],
-      "decision": { "subject": "release schedule", "choice": "No releases from 18 December to 2 January", "relation": "refines", "target": "release-on-merge" }
+      ]
     },
     {
       "id": "payments-adyen-again", "type": "comment", "issue": "payment-setup", "date": "2026-12-08", "owner": "Dana Weiss",
-      "text": ["Stripe offered us a discount to stay. We said no, Adyen is still our payment provider and the move goes ahead as planned."],
-      "decision": { "subject": "payment provider", "choice": "Adyen", "relation": "reaffirms", "target": "payments-adyen" }
+      "text": ["Stripe offered us a discount to stay. We said no, Adyen is still our payment provider and the move goes ahead as planned."]
     },
     {
       "id": "noise-thanks", "type": "comment", "issue": "image-disk", "date": "2026-12-09", "owner": "Asha Rao",
-      "text": ["Disk use is down to 20% after the copy. Thanks Ben! Closing this on Friday if nothing else comes up."],
-      "decision": null
+      "text": ["Disk use is down to 20% after the copy. Thanks Ben! Closing this on Friday if nothing else comes up."]
     },
     {
       "id": "browsers", "type": "page", "title": "Which browsers we support", "date": "2026-12-10", "owner": "Tom Okafor",
       "text": [
         "Support asked which browsers we test.",
         "We support the last two versions of Chrome, Safari, Firefox and Edge. Together they cover 97% of our visitors."
-      ],
-      "decision": { "subject": "supported browsers", "choice": "Last two versions of Chrome, Safari, Firefox and Edge", "relation": "new" }
+      ]
     }
   ]
 }

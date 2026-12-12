@@ -9,9 +9,24 @@
 // own date in the text. They are created in story order, one at a time.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import expected from './expected.json' with { type: 'json' };
 import story from './story.json' with { type: 'json' };
 
 export type Relation = 'new' | 'supersedes' | 'refines' | 'reaffirms' | 'contradicts';
+
+/** The right answer for one item, from expected.json. */
+export interface Answer {
+  subject: string;
+  choice: string;
+  /** Pattern that a correct choice contains, for example "week|thursday". */
+  mention: string;
+  relation: Relation;
+  /** The earlier item this one relates to; not set for a new decision. */
+  target?: string;
+}
+
+/** Answers by item id. null: the item only looks like a decision. */
+export type Expected = Record<string, Answer | null>;
 
 export interface StoryItem {
   id: string;
@@ -27,8 +42,7 @@ export interface StoryItem {
   links?: string[];
   /** The ADR that still shows a superseded decision in the demo. */
   stale?: boolean;
-  /** The right answer, used by the eval (T13). null: not a decision. */
-  decision: { subject: string; choice: string; relation: Relation; target?: string } | null;
+  decision: Answer | null;
 }
 
 export interface Story {
@@ -38,7 +52,15 @@ export interface Story {
   items: StoryItem[];
 }
 
-export const STORY = story as Story;
+export const EXPECTED = expected as Expected;
+
+export const STORY: Story = {
+  ...story,
+  items: (story.items as Omit<StoryItem, 'decision'>[]).map((item) => ({
+    ...item,
+    decision: EXPECTED[item.id] ?? null,
+  })),
+};
 
 /** Marks what this script made. --reset refuses to delete anything without it. */
 export const MARKER = 'Demo data made by the Precedent seed script.';
