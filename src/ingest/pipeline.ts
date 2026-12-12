@@ -4,7 +4,7 @@
 // Supersession happens afterwards in reconcile (src/resolve/reconcile.ts), one
 // subject at a time, because jobs run in parallel and can't see each other.
 import { normalizeAlias } from '../../packages/schema';
-import type { Budget } from '../extract/budget';
+import { BudgetRefusedError, type Budget } from '../extract/budget';
 import { extractDecisions, type ExtractionResult } from '../extract/extract';
 import { mightContainDecision } from '../extract/prefilter';
 import type { LedgerRepo } from '../ledger/repo';
@@ -29,25 +29,16 @@ export interface PipelineDeps {
   extract?: (doc: SourceDocument, knownSubjects: string[]) => Promise<ExtractionResult>;
 }
 
-/** Spend counter that records every call's tokens against the daily budget. */
-class Spend {
-  total = 0;
-  constructor(private readonly budget: Budget) {}
-  async add(tokens: number) {
-    if (!(tokens > 0)) return;
-    this.total += tokens;
-    await this.budget.record(tokens);
-  }
-}
-
 const tokensOf = (error: unknown) => Number((error as { tokens?: number } | null)?.tokens ?? 0);
 
 export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<JobOutcome> {
   const { repo, budget } = deps;
-  const extract = deps.extract ?? ((doc, known) => extractDecisions(doc, undefined, known));
+  // The budget gate inside callTool reserves and settles the tokens; this
+  // pipeline only totals them for the job row.
+  const extract = deps.extract ?? ((doc, known) => extractDecisions(doc, undefined, known, budget));
   if (!(await repo.claimJob(job.sourceAri, job.version))) return { status: 'duplicate' };
 
-  const spend = new Spend(budget);
+  const spend = { total: 0 };
   try {
     const doc = await deps.fetchSource(job.sourceAri);
     if (!doc) return await skip(repo, job, 'source not found or not readable');
@@ -64,10 +55,14 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
     try {
       result = await extract(doc, known);
     } catch (error) {
-      await spend.add(tokensOf(error)); // the call was billed even if unusable
+      if (error instanceof BudgetRefusedError) {
+        await repo.finishJob(job.sourceAri, job.version, { state: 'deferred', error: error.reason });
+        return { status: 'deferred', reason: error.reason };
+      }
+      spend.total += tokensOf(error); // the call was billed even if unusable
       throw error;
     }
-    await spend.add(result.tokens);
+    spend.total += result.tokens;
     if (result.dropped.length > 0) console.log('extract: dropped', job.sourceAri, result.dropped);
 
     const stored = await store(repo, doc, result);

@@ -1,7 +1,12 @@
 // LLM cost guard (D4, Member A). Every Forge LLM token is billed to the app
 // developer, so calls are OFF unless the Forge variable LLM_ENABLED is "true",
-// and a daily token cap stops runaway spend. Usage is counted in KVS.
-import { kvs } from '@forge/kvs';
+// and a strict daily token cap stops runaway spend.
+//
+// Strict: before each call, its worst case (estimated input + max output) is
+// reserved with one atomic SQL UPDATE that only succeeds while the day's total
+// stays within the cap, so parallel jobs can't overshoot together. After the
+// call, the reservation is replaced by the real count. Days are UTC.
+import { forgeSql, type SqlExecutor } from '../ledger/db';
 
 export const DEFAULT_DAILY_TOKEN_CAP = 200_000;
 
@@ -10,11 +15,27 @@ export interface LlmSettings {
   dailyTokenCap: number;
 }
 
-export type BudgetCheck = { ok: true } | { ok: false; reason: 'llm-disabled' | 'daily-cap-reached' };
+export type Refusal = 'llm-disabled' | 'daily-cap-reached';
+export type BudgetCheck = { ok: true } | { ok: false; reason: Refusal };
+export interface Reservation {
+  day: string;
+  tokens: number;
+}
 
 export interface Budget {
+  /** Cheap pre-check (not a guarantee); use before preparing work. */
   check(): Promise<BudgetCheck>;
-  record(tokens: number): Promise<void>;
+  /** Atomically reserves tokens for one call, or refuses. */
+  reserve(tokens: number): Promise<{ ok: true; reservation: Reservation } | { ok: false; reason: Refusal }>;
+  /** Replaces a reservation with what the call really used. */
+  settle(reservation: Reservation, actualTokens: number): Promise<void>;
+}
+
+/** Thrown by the LLM gate when a call is refused; callers defer the work. */
+export class BudgetRefusedError extends Error {
+  constructor(readonly reason: Refusal) {
+    super(`LLM call refused: ${reason}`);
+  }
 }
 
 export function settingsFromEnv(env: Record<string, string | undefined> = process.env): LlmSettings {
@@ -25,33 +46,44 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
   };
 }
 
-export interface CounterStore {
-  get(key: string): Promise<number | undefined>;
-  set(key: string, value: number): Promise<void>;
-}
-
-const kvsCounter: CounterStore = {
-  get: (key) => kvs.get<number>(key),
-  set: (key, value) => kvs.set(key, value),
-};
-
-export const usageKey = (now: Date): string => `llm-usage:${now.toISOString().slice(0, 10)}`;
+export const utcDay = (now: Date): string => now.toISOString().slice(0, 10);
 
 export function createBudget(
   settings: LlmSettings = settingsFromEnv(),
-  store: CounterStore = kvsCounter,
+  db: SqlExecutor = forgeSql,
   now: () => Date = () => new Date(),
 ): Budget {
+  const used = async (day: string) => {
+    const rows = await db.select<{ tokens: number | string }>('SELECT tokens FROM llm_budget WHERE day = ?', [day]);
+    return rows[0] ? Number(rows[0].tokens) : 0;
+  };
   return {
     async check() {
       if (!settings.enabled) return { ok: false, reason: 'llm-disabled' };
-      const used = (await store.get(usageKey(now()))) ?? 0;
-      return used >= settings.dailyTokenCap ? { ok: false, reason: 'daily-cap-reached' } : { ok: true };
+      return (await used(utcDay(now()))) >= settings.dailyTokenCap
+        ? { ok: false, reason: 'daily-cap-reached' }
+        : { ok: true };
     },
-    async record(tokens) {
-      if (!(tokens > 0)) return;
-      const key = usageKey(now());
-      await store.set(key, ((await store.get(key)) ?? 0) + tokens);
+    async reserve(tokens) {
+      if (!settings.enabled) return { ok: false, reason: 'llm-disabled' };
+      const day = utcDay(now());
+      const want = Math.max(1, Math.ceil(tokens));
+      await db.execute('INSERT IGNORE INTO llm_budget (day, tokens, updated_at) VALUES (?, 0, ?)', [day, Date.now()]);
+      const granted = await db.execute(
+        'UPDATE llm_budget SET tokens = tokens + ?, updated_at = ? WHERE day = ? AND tokens + ? <= ?',
+        [want, Date.now(), day, want, settings.dailyTokenCap],
+      );
+      return granted > 0 ? { ok: true, reservation: { day, tokens: want } } : { ok: false, reason: 'daily-cap-reached' };
+    },
+    async settle(reservation, actualTokens) {
+      const actual = Math.max(0, Math.ceil(actualTokens));
+      if (actual === reservation.tokens) return;
+      await db.execute('UPDATE llm_budget SET tokens = tokens - ? + ?, updated_at = ? WHERE day = ?', [
+        reservation.tokens,
+        actual,
+        Date.now(),
+        reservation.day,
+      ]);
     },
   };
 }

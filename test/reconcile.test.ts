@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Budget } from '../src/extract/budget';
+import { BudgetRefusedError } from '../src/extract/budget';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
+import { fakeBudget } from './helpers/fake-budget';
 import { pairKey, reconcileSubject } from '../src/resolve/reconcile';
 import type { Classify, Relation } from '../src/resolve/supersede';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
@@ -10,11 +11,8 @@ const PAGE = 'ari:cloud:confluence:c1:page/1';
 function setup(enabled = true) {
   let clock = Date.parse('2026-12-12T00:00:00Z');
   const repo = new LedgerRepo({ db: createSqliteExecutor(), now: () => (clock += 1000) });
-  const spent: number[] = [];
-  const budget: Budget = {
-    check: async () => (enabled ? { ok: true } : { ok: false, reason: 'llm-disabled' }),
-    record: async (t) => void spent.push(t),
-  };
+  const budget = fakeBudget(enabled ? undefined : 'llm-disabled');
+  const spent = budget.spent;
   const add = (subjectId: string, choice: string, date: string, extra: Partial<NewDecision> = {}) =>
     repo.insertDecision({
       subjectId,
@@ -58,7 +56,8 @@ describe('reconcileSubject', () => {
 
     const result = await reconcileSubject(s.id, { repo, classify, budget });
     expect(result).toMatchObject({ calls: 2, tokens: 200 });
-    expect(spent).toEqual([100, 100]);
+    // A scripted classifier bypasses the gate, so nothing is settled here.
+    expect(spent).toEqual([]);
     expect(classify.mock.calls.map(([, incoming, existing]) => [incoming.choice, existing.map((e) => e.choice)])).toEqual([
       ['After every merge', ['Weekly on Thursdays']],
       ['No releases 18 Dec to 2 Jan', ['After every merge']],
@@ -113,6 +112,20 @@ describe('reconcileSubject', () => {
     const classify = scripted({});
     expect(await reconcileSubject(s.id, { repo, classify, budget })).toMatchObject({ calls: 0, stopped: 'llm-disabled' });
     expect(classify).not.toHaveBeenCalled();
+  });
+
+  it('stops cleanly when the strict cap refuses a call mid-run', async () => {
+    const { repo, budget, add } = setup();
+    const s = await repo.createSubject('log format');
+    await add(s.id, 'JSON', '2026-10-01');
+    await add(s.id, 'JSON again', '2026-11-01');
+    const classify = vi.fn<Classify>(async () => {
+      throw new BudgetRefusedError('daily-cap-reached');
+    });
+    expect(await reconcileSubject(s.id, { repo, classify, budget })).toMatchObject({ calls: 0, stopped: 'daily-cap-reached' });
+    // Nothing was marked compared, so it is retried once the cap resets.
+    expect(await reconcileSubject(s.id, { repo, classify, budget })).toMatchObject({ stopped: 'daily-cap-reached' });
+    expect(classify).toHaveBeenCalledTimes(2);
   });
 
   it('lists subjects that have something to compare', async () => {

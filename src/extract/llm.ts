@@ -1,6 +1,8 @@
-// One forced tool call to Forge LLMs (D4: claude-haiku-5-5 only). Shared by
-// M2 extraction and M3 supersession so both count tokens the same way.
+// One forced tool call to Forge LLMs (D4: claude-haiku-5-5 only). Every LLM
+// call in the app goes through callTool, which is also the budget gate: it
+// reserves the call's worst case before sending and settles the real count.
 import { chat, type Prompt } from '@forge/llm';
+import { BudgetRefusedError, type Budget } from './budget';
 
 export const MODEL = 'claude-haiku-5-5';
 
@@ -37,11 +39,40 @@ export function toolPrompt(system: string, user: string, tool: ToolSpec, maxOutp
   };
 }
 
-/** Sends the prompt and returns the tool arguments (parsed) and the tokens used. */
-export async function callTool(llm: LlmChat, prompt: Prompt, toolName: string): Promise<{ args: unknown; tokens: number }> {
+/**
+ * Worst-case tokens for a prompt: input at ~3 characters per token (English
+ * averages ~4, so this over-reserves) plus the maximum output.
+ */
+export function worstCaseTokens(prompt: Prompt): number {
+  const input = JSON.stringify({ messages: prompt.messages, tools: prompt.tools ?? [] }).length;
+  return Math.ceil(input / 3) + (prompt.max_completion_tokens ?? 4096);
+}
+
+/**
+ * Sends the prompt and returns the tool arguments (parsed) and the tokens used.
+ * With a budget, the call is refused (BudgetRefusedError) unless its worst
+ * case fits under today's cap, and the real count is recorded afterwards.
+ */
+export async function callTool(
+  llm: LlmChat,
+  prompt: Prompt,
+  toolName: string,
+  budget?: Budget,
+): Promise<{ args: unknown; tokens: number }> {
+  let reservation: Parameters<Budget['settle']>[0] | undefined;
+  if (budget) {
+    const granted = await budget.reserve(worstCaseTokens(prompt));
+    if (!granted.ok) throw new BudgetRefusedError(granted.reason);
+    reservation = granted.reservation;
+  }
+
+  // If the call itself throws, spend is unknown: the reservation stays, which
+  // keeps the cap on the safe side.
   const response = await llm(prompt);
   const usage = response.usage;
   const tokens = usage?.total_tokens ?? (usage?.input_tokens ?? 0) + (usage?.output_tokens ?? 0);
+  if (budget && reservation) await budget.settle(reservation, tokens);
+
   const call = response.choices.flatMap((c) => c.message.tool_calls ?? []).find((t) => t.function.name === toolName);
   if (!call) {
     const reason = response.choices[0]?.finish_reason ?? 'no choices';

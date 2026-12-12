@@ -4,6 +4,7 @@
 import type { Prompt } from '@forge/llm';
 import { z } from 'zod';
 import type { SourceDocument } from '../ingest/fetch';
+import type { Budget } from './budget';
 import { LlmAnswerError, MODEL, callTool, defaultChat, toolPrompt, type LlmChat, type ToolSpec } from './llm';
 
 export type { LlmChat } from './llm';
@@ -193,13 +194,14 @@ export function parseExtraction(args: unknown, doc: SourceDocument): Omit<Extrac
   return { decisions, dropped };
 }
 
-/** Calls the LLM once. The caller must have checked the budget first. */
+/** Calls the LLM once, through the budget gate when a budget is given. */
 export async function extractDecisions(
   doc: SourceDocument,
   llm: LlmChat = defaultChat,
   knownSubjects: string[] = [],
+  budget?: Budget,
 ): Promise<ExtractionResult> {
-  const { args, tokens } = await callTool(llm, buildPrompt(doc, knownSubjects), TOOL_NAME);
+  const { args, tokens } = await callTool(llm, buildPrompt(doc, knownSubjects), TOOL_NAME, budget);
   try {
     return { ...parseExtraction(args, doc), tokens };
   } catch (error) {

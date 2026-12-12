@@ -101,10 +101,11 @@ export async function onReconcileJob(event: AsyncEvent): Promise<void> {
   }
   const subjectId = String(body.subjectId ?? '');
   if (!subjectId) return;
+  const budget = createBudget();
   const result = await reconcileSubject(subjectId, {
     repo: new LedgerRepo(),
-    classify: createClassifier(),
-    budget: createBudget(),
+    classify: createClassifier(undefined, budget),
+    budget,
   });
   console.log('reconcile:', result);
 }

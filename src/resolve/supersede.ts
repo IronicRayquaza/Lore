@@ -13,6 +13,7 @@
 // changes nothing until an owner confirms it.
 import { z } from 'zod';
 import type { Decision, Edge, EdgeType } from '../../packages/schema';
+import type { Budget } from '../extract/budget';
 import { callTool, defaultChat, toolPrompt, type LlmChat, type ToolSpec } from '../extract/llm';
 import type { LedgerRepo } from '../ledger/repo';
 
@@ -103,9 +104,10 @@ const Labels = z.object({
   ),
 });
 
-export function createClassifier(llm: LlmChat = defaultChat): Classify {
+/** With a budget, every call goes through the strict cap (BudgetRefusedError when refused). */
+export function createClassifier(llm: LlmChat = defaultChat, budget?: Budget): Classify {
   return async (subject, incoming, existing) => {
-    const { args, tokens } = await callTool(llm, buildClassifyPrompt(subject, incoming, existing), TOOL_NAME);
+    const { args, tokens } = await callTool(llm, buildClassifyPrompt(subject, incoming, existing), TOOL_NAME, budget);
     const parsed = Labels.safeParse(args);
     if (!parsed.success) return { labels: [], tokens };
     const labels = parsed.data.labels.flatMap((l) => {

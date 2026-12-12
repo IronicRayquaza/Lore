@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Budget } from '../src/extract/budget';
+import { fakeBudget } from './helpers/fake-budget';
 import type { LlmChat } from '../src/extract/llm';
 import { LedgerRepo } from '../src/ledger/repo';
 import { consolidateSubjects } from '../src/resolve/consolidate';
@@ -25,11 +25,8 @@ const reply = (groups: unknown[], total = 800) =>
 async function setup(enabled = true) {
   let clock = Date.parse('2026-12-12T00:00:00Z');
   const repo = new LedgerRepo({ db: createSqliteExecutor(), now: () => (clock += 1000) });
-  const spent: number[] = [];
-  const budget: Budget = {
-    check: async () => (enabled ? { ok: true } : { ok: false, reason: 'llm-disabled' }),
-    record: async (t) => void spent.push(t),
-  };
+  const budget = fakeBudget(enabled ? undefined : 'llm-disabled');
+  const spent = budget.spent;
   let marker: number | undefined;
   const names = ['payment provider', 'card payments', 'product search', 'payments processor'];
   const subjects = [];

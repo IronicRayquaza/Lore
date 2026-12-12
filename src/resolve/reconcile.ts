@@ -9,7 +9,7 @@
 // Every compared pair is marked in the jobs table, so a pair labelled
 // UNRELATED (which writes no edge) is never paid for twice.
 import type { Decision, Subject } from '../../packages/schema';
-import type { Budget } from '../extract/budget';
+import { BudgetRefusedError, type Budget } from '../extract/budget';
 import type { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from './resolve';
 import { MAX_COMPARED, applyLabels, type Applied, type Classify } from './supersede';
@@ -99,16 +99,15 @@ export async function reconcileSubject(subjectId: string, deps: ReconcileDeps): 
     const allowed = await budget.check();
     if (!allowed.ok) return { ...result, stopped: allowed.reason };
 
+    // The classifier's budget gate reserves and settles the tokens itself.
     let labels;
     try {
       const out = await classify(keep.canonicalName, next.incoming, next.earlier);
       labels = out.labels;
       result.tokens += out.tokens;
-      await budget.record(out.tokens);
     } catch (error) {
-      const tokens = Number((error as { tokens?: number }).tokens ?? 0);
-      result.tokens += tokens;
-      await budget.record(tokens);
+      if (error instanceof BudgetRefusedError) return { ...result, stopped: error.reason };
+      result.tokens += Number((error as { tokens?: number }).tokens ?? 0);
       return { ...result, calls: result.calls + 1, stopped: `classify failed: ${String(error)}` };
     }
     result.calls += 1;

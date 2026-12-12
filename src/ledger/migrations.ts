@@ -96,6 +96,16 @@ export const MIGRATIONS: ReadonlyArray<readonly [string, string]> = [
   ],
   // The migration runner records each name, so this ALTER runs once.
   ['v007_decisions_owner_name', 'ALTER TABLE decisions ADD COLUMN owner_name VARCHAR(200) NULL'],
+  // Strict daily LLM token cap (src/extract/budget.ts): one row per UTC day.
+  [
+    'v008_create_llm_budget',
+    `CREATE TABLE IF NOT EXISTS llm_budget (
+      day VARCHAR(10) NOT NULL,
+      tokens BIGINT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (day)
+    )`,
+  ],
 ];
 
 /** Applies pending migrations and returns the names of all applied ones. */

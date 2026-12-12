@@ -5,7 +5,7 @@
 // their oldest subject. It only pays when subjects were added since the last
 // run (marker in KVS), and runs in the reconcile queue, one job at a time.
 import { z } from 'zod';
-import type { Budget } from '../extract/budget';
+import { BudgetRefusedError, type Budget } from '../extract/budget';
 import { callTool, defaultChat, toolPrompt, type LlmChat, type ToolSpec } from '../extract/llm';
 import type { LedgerRepo } from '../ledger/repo';
 
@@ -93,12 +93,12 @@ export async function consolidateSubjects(deps: ConsolidateDeps): Promise<Consol
   let args: unknown;
   let tokens: number;
   try {
-    ({ args, tokens } = await callTool(deps.llm ?? defaultChat, prompt, TOOL_NAME));
+    // The budget gate reserves and settles; a refusal means nothing was sent.
+    ({ args, tokens } = await callTool(deps.llm ?? defaultChat, prompt, TOOL_NAME, budget));
   } catch (error) {
-    await budget.record(Number((error as { tokens?: number }).tokens ?? 0));
+    if (error instanceof BudgetRefusedError) return { status: error.reason, merged: [], tokens: 0 };
     throw error;
   }
-  await budget.record(tokens);
 
   const parsed = Groups.safeParse(args);
   const merged: Array<[string, string]> = [];

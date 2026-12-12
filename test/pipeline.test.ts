@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Budget } from '../src/extract/budget';
+import { BudgetRefusedError } from '../src/extract/budget';
 import type { ExtractionResult } from '../src/extract/extract';
 import type { SourceDocument } from '../src/ingest/fetch';
 import { processJob } from '../src/ingest/pipeline';
 import { LedgerRepo } from '../src/ledger/repo';
 import { reconcileSubject } from '../src/resolve/reconcile';
 import type { Classify } from '../src/resolve/supersede';
+import { fakeBudget } from './helpers/fake-budget';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
 
 const ARI = 'ari:cloud:jira:c1:issue-comment/10001/20002';
@@ -47,23 +48,18 @@ const extraction: ExtractionResult = {
 
 function setup(opts: { enabled?: boolean; doc?: SourceDocument | null } = {}) {
   const repo = new LedgerRepo({ db: createSqliteExecutor() });
-  const recorded: number[] = [];
-  const budget: Budget = {
-    check: async () => (opts.enabled === false ? { ok: false, reason: 'llm-disabled' } : { ok: true }),
-    record: async (t) => void recorded.push(t),
-  };
+  const budget = fakeBudget(opts.enabled === false ? 'llm-disabled' : undefined);
   const extract = vi.fn<(doc: SourceDocument, known: string[]) => Promise<ExtractionResult>>(async () => extraction);
   const classify = vi.fn<Classify>(async () => ({ labels: [], tokens: 0 }));
   const fetchSource = vi.fn(async () => (opts.doc === undefined ? doc : opts.doc));
-  return { repo, budget, extract, classify, fetchSource, recorded, deps: { repo, budget, extract, fetchSource } };
+  return { repo, budget, extract, classify, fetchSource, deps: { repo, budget, extract, fetchSource } };
 }
 
 describe('processJob', () => {
   it('extracts, resolves both decisions onto one subject, and stores them with their citation', async () => {
-    const { repo, deps, recorded } = setup();
+    const { repo, deps } = setup();
     const outcome = await processJob({ sourceAri: ARI, version: null }, deps);
     expect(outcome).toMatchObject({ status: 'done', tokens: 1100 });
-    expect(recorded).toEqual([1100]);
 
     const subject = await repo.findSubjectByAlias('session storage');
     const current = (await repo.current(subject!.id)).sort((a, b) => a.choice.localeCompare(b.choice));
@@ -90,7 +86,7 @@ describe('processJob', () => {
     expect(await off.repo.listJobs('deferred')).toEqual([{ sourceAri: ARI, version: 0 }]);
 
     // Same database, LLM now on: the deferred job is claimed again.
-    const on = { ...off.deps, budget: { check: async () => ({ ok: true as const }), record: async () => {} } };
+    const on = { ...off.deps, budget: fakeBudget() };
     expect(await processJob({ sourceAri: ARI, version: null }, on)).toMatchObject({ status: 'done' });
   });
 
@@ -106,15 +102,14 @@ describe('processJob', () => {
   });
 
   it('records the job as failed, with spent tokens, when extraction breaks', async () => {
-    const { repo, deps, recorded } = setup();
+    const { repo, deps } = setup();
     deps.extract.mockRejectedValueOnce(Object.assign(new Error('model did not call record_decisions'), { tokens: 250 }));
     expect(await processJob({ sourceAri: ARI, version: null }, deps)).toMatchObject({ status: 'failed', tokens: 250 });
-    expect(recorded).toEqual([250]);
     expect(await repo.jobState(ARI, null)).toBe('failed');
   });
 
   it('supersedes an earlier decision end to end: ingest both, then reconcile', async () => {
-    const { repo, deps, recorded, classify, budget } = setup();
+    const { repo, deps, classify, budget } = setup();
     const page = 'ari:cloud:confluence:c1:page/7';
     const older: ExtractionResult = {
       decisions: [{ ...extraction.decisions[0], choice: 'Postgres', decidedAt: '2026-09-14', quote: 'We will store sessions in Postgres.' }],
@@ -136,10 +131,16 @@ describe('processJob', () => {
       tokens: 400,
     }));
     await reconcileSubject(subject!.id, { repo, classify, budget });
-    expect(recorded).toEqual([900, 1100, 400]);
     expect((await repo.current(subject!.id)).map((d) => d.choice)).toEqual(['Redis']);
     const known = deps.extract.mock.calls[1][1];
     expect(known).toEqual(['session storage']);
+  });
+
+  it('defers the job when the strict cap refuses the call, so it is retried later', async () => {
+    const { repo, deps } = setup();
+    deps.extract.mockRejectedValueOnce(new BudgetRefusedError('daily-cap-reached'));
+    expect(await processJob({ sourceAri: ARI, version: null }, deps)).toEqual({ status: 'deferred', reason: 'daily-cap-reached' });
+    expect(await repo.jobState(ARI, null)).toBe('deferred');
   });
 
   it('does not store the same decision twice when a page version repeats it', async () => {

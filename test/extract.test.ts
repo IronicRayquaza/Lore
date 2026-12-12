@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import expected from '../seed/expected.json';
 import story from '../seed/story.json';
-import { createBudget, settingsFromEnv, usageKey } from '../src/extract/budget';
+import { BudgetRefusedError, createBudget, settingsFromEnv } from '../src/extract/budget';
+import { worstCaseTokens } from '../src/extract/llm';
+import { fakeBudget } from './helpers/fake-budget';
+import { createSqliteExecutor } from './helpers/sqlite-executor';
 import {
   EXTRACT_MODEL,
   buildPrompt,
@@ -197,28 +200,51 @@ describe('extractDecisions', () => {
   });
 });
 
-describe('budget', () => {
-  const store = () => {
-    const data = new Map<string, number>();
-    return { data, get: async (k: string) => data.get(k), set: async (k: string, v: number) => void data.set(k, v) };
-  };
+describe('strict budget', () => {
   const now = () => new Date('2026-12-12T08:00:00Z');
+  const on = (cap: number) => createBudget({ enabled: true, dailyTokenCap: cap }, createSqliteExecutor(), now);
 
-  it('is off unless LLM_ENABLED is exactly "true"', () => {
+  it('is off unless LLM_ENABLED is exactly "true"', async () => {
     expect(settingsFromEnv({}).enabled).toBe(false);
     expect(settingsFromEnv({ LLM_ENABLED: 'yes' }).enabled).toBe(false);
     expect(settingsFromEnv({ LLM_ENABLED: 'true', LLM_DAILY_TOKEN_CAP: '5000' })).toEqual({ enabled: true, dailyTokenCap: 5000 });
     expect(settingsFromEnv({ LLM_DAILY_TOKEN_CAP: 'lots' }).dailyTokenCap).toBe(200_000);
+    const off = createBudget({ enabled: false, dailyTokenCap: 1000 }, createSqliteExecutor(), now);
+    expect(await off.reserve(10)).toEqual({ ok: false, reason: 'llm-disabled' });
   });
 
-  it('blocks when disabled, then when the daily cap is used up', async () => {
-    const s = store();
-    expect(await createBudget({ enabled: false, dailyTokenCap: 1000 }, s, now).check()).toEqual({ ok: false, reason: 'llm-disabled' });
-    const budget = createBudget({ enabled: true, dailyTokenCap: 1000 }, s, now);
+  it('reserves the worst case, refuses past the cap, and settles to the real count', async () => {
+    const budget = on(1000);
+    const a = await budget.reserve(600);
+    expect(a.ok).toBe(true);
+    expect(await budget.reserve(500)).toEqual({ ok: false, reason: 'daily-cap-reached' });
+    if (a.ok) await budget.settle(a.reservation, 300);
+    expect((await budget.reserve(500)).ok).toBe(true);
     expect(await budget.check()).toEqual({ ok: true });
-    await budget.record(600);
-    await budget.record(500);
-    expect(s.data.get(usageKey(now()))).toBe(1100);
+    expect((await budget.reserve(200)).ok).toBe(true);
     expect(await budget.check()).toEqual({ ok: false, reason: 'daily-cap-reached' });
+  });
+
+  it('never lets parallel reservations pass the cap together', async () => {
+    const budget = on(1000);
+    const results = await Promise.all(Array.from({ length: 10 }, () => budget.reserve(300)));
+    expect(results.filter((r) => r.ok)).toHaveLength(3);
+  });
+
+  it('gates every call: a refused call is never sent, a granted one is settled', async () => {
+    const llm = vi.fn<LlmChat>().mockResolvedValue({
+      choices: [{ finish_reason: 'tool_use', message: { role: 'assistant', content: '', tool_calls: [{ id: 't', type: 'function', index: 0, function: { name: 'record_decisions', arguments: { decisions: [] } } }] } }],
+      usage: { total_tokens: 700 },
+    });
+    const refused = fakeBudget('daily-cap-reached');
+    await expect(extractDecisions(doc, llm, [], refused)).rejects.toBeInstanceOf(BudgetRefusedError);
+    expect(llm).not.toHaveBeenCalled();
+
+    const granted = fakeBudget();
+    const reserve = vi.spyOn(granted, 'reserve');
+    await extractDecisions(doc, llm, [], granted);
+    expect(reserve.mock.calls[0][0]).toBeGreaterThan(1500);
+    expect(granted.spent).toEqual([700]);
+    expect(worstCaseTokens(buildPrompt(doc))).toBeGreaterThan(1500);
   });
 });
