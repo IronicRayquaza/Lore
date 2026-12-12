@@ -76,6 +76,16 @@ modules:
       dynamicProperties:
         function: ui-byline-properties
 
+  # M6 panel on a Jira work item (Member B): the decisions the work relies on.
+  jira:issuePanel:
+    - key: decision-panel
+      title: Decisions
+      icon: resource:ui-icons;decision.svg
+      resource: ui-issue-panel
+      render: native
+      resolver:
+        function: ui-resolver
+
   # M7 agent and M8 MCP server (Member B): both use the same actions.
   rovo:agent:
     - key: precedent-agent
@@ -139,6 +149,10 @@ modules:
 resources:
   - key: ui-byline
     path: src/ui/byline.tsx
+  - key: ui-issue-panel
+    path: src/ui/issue-panel.tsx
+  - key: ui-icons
+    path: static/icons
 
 permissions:
   scopes:

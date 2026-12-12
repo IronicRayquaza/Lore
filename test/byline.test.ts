@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Decision, Edge, Subject } from '../packages/schema';
 import demoSite from '../src/agent/mock/demo-site.json';
 import { createSeedLedger } from '../src/agent/mock/seed-ledger';
-import { badgeFor, longDate, ownerOf } from '../src/ui/byline-format';
+import { badgeFor, longDate, ownerOf } from '../src/ui/format';
 import { bylineProperties, getPageDecisions, pageAriOf, resolver } from '../src/ui/handlers';
 
 const items = demoSite.items as Record<string, { type: string; id: string }>;

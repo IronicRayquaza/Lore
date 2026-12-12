@@ -1,9 +1,9 @@
-// M6 Confluence badge: wording and rules shared by the badge function and the
-// popover. Type-only imports, so the popover bundle stays free of zod.
+// M6 in-product UI: wording and rules shared by the Confluence badge, its popover
+// and the Jira panel. Type-only imports, so the UI bundles stay free of zod.
 import type { Decision, DecisionState } from '../../packages/schema';
 
-/** One decision found on the page, ready to show. */
-export interface PageDecision {
+/** One decision found on a page or issue, ready to show. */
+export interface ShownDecision {
   subject: string;
   state: DecisionState;
   decision: Decision;
@@ -15,8 +15,19 @@ export interface PageDecision {
 }
 
 export interface PageDecisions {
-  items: PageDecision[];
+  items: ShownDecision[];
   /** True while the data is the sample ledger, not the real one. */
+  sample: boolean;
+}
+
+/** What the Jira panel shows for one issue. */
+export interface IssueDecisions {
+  /** From pages that mention this issue. */
+  reliesOn: ShownDecision[];
+  /** Made in this issue's own comments. */
+  madeHere: ShownDecision[];
+  /** False when the linked pages couldn't be read, so reliesOn may be incomplete. */
+  linksChecked: boolean;
   sample: boolean;
 }
 
@@ -75,7 +86,7 @@ export function badgeFor(states: DecisionState[]): Badge {
 }
 
 /** Same order as the badge, so what it warns about is at the top. */
-export function byUrgency(a: PageDecision, b: PageDecision): number {
+export function byUrgency(a: ShownDecision, b: ShownDecision): number {
   return URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state);
 }
 
