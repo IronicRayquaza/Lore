@@ -1,0 +1,278 @@
+// T15 shared action layer (Member A): contract-v1 actions over the real
+// ledger. Same behaviour as Member B's mock (src/agent/mock), which the
+// surfaces were built against; every input and output is validated with
+// ACTION_SCHEMAS, so shapes can't drift.
+//
+// No LLM calls here, so none of these actions costs anything:
+// - checkConflicts matches subjects by alias and decisions by the words of
+//   their choice (free). A Haiku judgement can come later behind LLM_ENABLED.
+// - getBlastRadius returns nothing until T19 (Teamwork Graph).
+// - draftPageUpdate returns the draft; posting the comment arrives with T21,
+//   so it reports posted: false even when asked to post.
+import {
+  ACTION_SCHEMAS,
+  isCurrent,
+  normalizeAlias,
+  type ActionName,
+  type Decision,
+  type DecisionState,
+  type Edge,
+  type PrecedentActions,
+  type Subject,
+} from '../../packages/schema';
+import { LedgerRepo } from '../ledger/repo';
+import { contentWords, sameSubjectName } from '../resolve/resolve';
+
+type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
+
+function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
+  return ACTION_SCHEMAS[name].output.parse(value) as Outputs[K];
+}
+
+const newestFirst = (a: Decision, b: Decision) => Date.parse(b.validFrom) - Date.parse(a.validFrom);
+const latest = (times: string[]) => times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+
+/** Whole-word match, so "rest" doesn't match "restart". */
+function mentions(text: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(text);
+}
+
+/** Words that name a choice ("Postgres", "Redis", "weekly"), not filler. */
+const FILLER = new Set(['every', 'each', 'use', 'using', 'only', 'all', 'new', 'one', 'per', 'after', 'before', 'from', 'with', 'without']);
+export function choiceWords(choice: string): string[] {
+  return normalizeAlias(choice)
+    .split(/[^a-z0-9-]+/)
+    .filter((w) => w.length >= 3 && !FILLER.has(w) && !/^\d+$/.test(w));
+}
+
+const follows = (text: string, d: Decision) => choiceWords(d.choice).some((w) => mentions(text, w));
+
+export function createLedgerActions(repo: LedgerRepo = new LedgerRepo()): PrecedentActions {
+  async function findSubject(text: string): Promise<Subject | null> {
+    const exact = await repo.findSubjectByAlias(text);
+    if (exact) return exact;
+    const wanted = normalizeAlias(text);
+    const near = new Map<string, Subject>();
+    for (const word of [wanted, ...contentWords(text)]) {
+      for (const s of await repo.searchSubjects(word, 20)) near.set(s.id, s);
+    }
+    const names = (s: Subject) => [s.canonicalName, ...s.aliases];
+    return (
+      [...near.values()].find((s) => names(s).some((n) => sameSubjectName(n, text))) ??
+      [...near.values()].find((s) => names(s).some((n) => normalizeAlias(n).includes(wanted))) ??
+      null
+    );
+  }
+
+  async function subjectOf(decision: Decision): Promise<Subject> {
+    const s = await repo.getSubject(decision.subjectId);
+    if (!s) throw new Error(`ledger: no subject ${decision.subjectId}`);
+    return s;
+  }
+
+  async function getDecision(id: string): Promise<Decision> {
+    const d = await repo.getDecision(id);
+    if (!d) throw new Error(`ledger: no decision ${id}`);
+    return d;
+  }
+
+  /** The current other side of an unresolved contradiction, if any. */
+  async function rivalOf(decision: Decision, edges?: Edge[]): Promise<Decision | null> {
+    if (!isCurrent(decision)) return null;
+    for (const e of edges ?? (await repo.edgesTouching([decision.id]))) {
+      if (e.type !== 'CONTRADICTS' || (e.fromId !== decision.id && e.toId !== decision.id)) continue;
+      const other = await repo.getDecision(e.fromId === decision.id ? e.toId : e.fromId);
+      if (other && isCurrent(other)) return other;
+    }
+    return null;
+  }
+
+  async function stateOf(decision: Decision): Promise<DecisionState> {
+    if (decision.status === 'rejected') return 'rejected';
+    if (decision.validTo !== null) return 'superseded';
+    if (await rivalOf(decision)) return 'contested';
+    return decision.status === 'proposed' ? 'pending-review' : 'current';
+  }
+
+  async function isContested(current: Decision[]): Promise<boolean> {
+    for (const d of current) if (await rivalOf(d)) return true;
+    return false;
+  }
+
+  return {
+    async getCurrentDecision(input) {
+      const { subject: text } = ACTION_SCHEMAS.getCurrentDecision.input.parse(input);
+      const subject = await findSubject(text);
+      const current = subject ? (await repo.current(subject.id)).sort(newestFirst) : [];
+      return output('getCurrentDecision', { subject, current, contested: await isContested(current) });
+    },
+
+    async getDecisionHistory(input) {
+      const { subject: text } = ACTION_SCHEMAS.getDecisionHistory.input.parse(input);
+      const subject = await findSubject(text);
+      if (!subject) return output('getDecisionHistory', { subject: null, decisions: [], edges: [] });
+      const { decisions, edges } = await repo.timeline(subject.id);
+      const ids = new Set(decisions.map((d) => d.id));
+      return output('getDecisionHistory', {
+        subject,
+        decisions,
+        edges: edges.filter((e) => ids.has(e.fromId) && ids.has(e.toId)),
+      });
+    },
+
+    async checkConflicts(input) {
+      const { plan, subjects: hints = [] } = ACTION_SCHEMAS.checkConflicts.input.parse(input);
+      const text = plan.toLowerCase();
+      const sentences = plan.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
+      const matched = new Map<string, Subject>();
+      for (const h of hints) {
+        const s = await findSubject(h);
+        if (s) matched.set(s.id, s);
+      }
+      for (const s of await repo.listSubjects(500)) {
+        if ([s.canonicalName, ...s.aliases].some((a) => mentions(text, a))) matched.set(s.id, s);
+      }
+
+      const findings = [];
+      for (const subject of matched.values()) {
+        const { decisions } = await repo.timeline(subject.id);
+        const current = decisions.filter(isCurrent).sort(newestFirst);
+        const followsCurrent = current.some((d) => follows(text, d));
+        const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && follows(text, d));
+        const excerpt =
+          (stale && sentences.find((s) => follows(s, stale))) ??
+          sentences.find((s) => [subject.canonicalName, ...subject.aliases].some((a) => mentions(s, a))) ??
+          plan;
+        const base = {
+          subject,
+          planExcerpt: excerpt.trim().slice(0, 500),
+          current,
+          supersededMatch: stale ?? null,
+          atRisk: [],
+        };
+        const name = subject.canonicalName;
+        const top = current.at(0);
+        if (!top) {
+          findings.push({ ...base, verdict: 'no-current-decision' as const, explanation: `There is no current decision on ${name}.` });
+        } else if (await isContested(current)) {
+          findings.push({
+            ...base,
+            verdict: 'contested' as const,
+            explanation: `Current decisions on ${name} contradict each other: ${current.map((d) => `"${d.choice}"`).join(' and ')}. Ask the owners before building on either.`,
+          });
+        } else if (stale) {
+          const winner = (await repo.supersededBy(stale.id)) ?? top;
+          findings.push({
+            ...base,
+            verdict: 'conflicts' as const,
+            explanation: `The plan follows "${stale.choice}", which was superseded by "${winner.choice}" on ${winner.validFrom.slice(0, 10)}.`,
+          });
+        } else {
+          findings.push({
+            ...base,
+            verdict: 'agrees' as const,
+            explanation: followsCurrent
+              ? `The plan matches the current decision on ${name}: "${top.choice}".`
+              : `Nothing in the plan goes against the current decision on ${name}: "${top.choice}".`,
+          });
+        }
+      }
+      return output('checkConflicts', { findings });
+    },
+
+    async draftPageUpdate(input) {
+      const { decisionId, pageAri } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
+      const decision = await getDecision(decisionId);
+      const source = decision.sources.at(0);
+      const draft = [
+        `This page may be out of date on ${(await subjectOf(decision)).canonicalName}.`,
+        `Current decision (${decision.validFrom.slice(0, 10)}): ${decision.choice}.`,
+        `Why: ${decision.rationale || decision.quote}`,
+        ...(source ? [`Source: ${source.url}`] : []),
+      ].join('\n');
+      // Posting the comment arrives with T21.
+      return output('draftPageUpdate', { pageAri, draft, posted: false, commentUrl: null });
+    },
+
+    async getDecisionsForContent(input) {
+      const { ari } = ACTION_SCHEMAS.getDecisionsForContent.input.parse(input);
+      const items = [];
+      for (const decision of await repo.decisionsForContent(ari)) {
+        const state = await stateOf(decision);
+        items.push({
+          subject: await subjectOf(decision),
+          decision,
+          state,
+          supersededBy: state === 'superseded' ? await repo.supersededBy(decision.id) : null,
+        });
+      }
+      return output('getDecisionsForContent', { items });
+    },
+
+    async listSubjects(input) {
+      const { query, limit } = ACTION_SCHEMAS.listSubjects.input.parse(input);
+      const wanted = normalizeAlias(query ?? '');
+      const all = wanted ? await repo.searchSubjects(wanted, 200) : await repo.listSubjects(500);
+      const subjects = [];
+      for (const subject of all) {
+        const { decisions, edges } = await repo.timeline(subject.id);
+        const current = decisions.filter(isCurrent).sort(newestFirst);
+        subjects.push({
+          subject,
+          current,
+          decisionCount: decisions.length,
+          lastChangedAt: latest([
+            subject.createdAt,
+            ...decisions.flatMap((d) => [d.createdAt, d.validTo ?? d.createdAt]),
+            ...edges.map((e) => e.at),
+          ]),
+          contested: await isContested(current),
+        });
+      }
+      subjects.sort((a, b) => Date.parse(b.lastChangedAt) - Date.parse(a.lastChangedAt));
+      return output('listSubjects', { subjects: subjects.slice(0, limit) });
+    },
+
+    async getBlastRadius(input) {
+      const { decisionId } = ACTION_SCHEMAS.getBlastRadius.input.parse(input);
+      const { id } = await getDecision(decisionId);
+      // T19 fills this from the Teamwork Graph.
+      return output('getBlastRadius', { decisionId: id, items: [], cachedAt: null });
+    },
+
+    async listReviewQueue(input) {
+      const { limit } = ACTION_SCHEMAS.listReviewQueue.input.parse(input);
+      const items = [];
+      for (const decision of (await repo.pendingReview(limit)).filter(isCurrent)) {
+        const conflictsWith = await rivalOf(decision);
+        items.push({
+          subject: await subjectOf(decision),
+          decision,
+          reason: conflictsWith ? ('contradiction' as const) : ('low-confidence' as const),
+          conflictsWith,
+        });
+      }
+      return output('listReviewQueue', { items });
+    },
+
+    // Same rule as the mock until T21 settles it: confirming one side of a
+    // contradiction resolves it. The newer side supersedes the older;
+    // confirming the older side rejects the newer.
+    async reviewDecision(input) {
+      const { decisionId, verdict } = ACTION_SCHEMAS.reviewDecision.input.parse(input);
+      const decision = await getDecision(decisionId);
+      const rival = await rivalOf(decision);
+      await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
+      if (verdict === 'confirm' && rival) {
+        if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
+          await repo.closeValidity(rival.id, decision.validFrom);
+          await repo.addEdge({ fromId: decision.id, toId: rival.id, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1 });
+        } else {
+          await repo.setStatus(rival.id, 'rejected');
+        }
+      }
+      return output('reviewDecision', { decision: await getDecision(decision.id) });
+    },
+  };
+}

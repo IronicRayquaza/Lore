@@ -435,6 +435,17 @@ export class LedgerRepo {
     return edge;
   }
 
+  /** Edges that start or end at any of these decisions. */
+  async edgesTouching(ids: string[]): Promise<Edge[]> {
+    if (ids.length === 0) return [];
+    const list = placeholders(ids.length);
+    const rows = await this.db.select<EdgeRow>(
+      `SELECT * FROM decision_edges WHERE to_id IN (${list}) OR from_id IN (${list}) ORDER BY classified_at`,
+      [...ids, ...ids],
+    );
+    return rows.map(toEdge);
+  }
+
   /** The decision that superseded this one, if any (newest edge wins). */
   async supersededBy(decisionId: string): Promise<Decision | null> {
     const rows = await this.db.select<EdgeRow>(
