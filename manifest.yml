@@ -129,6 +129,9 @@ modules:
       name: Precedent
       tools:
         - get-current-decision
+        - get-decision-history
+        - check-conflicts
+        - draft-page-update
 
   action:
     - key: get-current-decision
@@ -191,7 +194,7 @@ modules:
           title: Page
           type: string
           required: false
-          description: Link or ID of the Confluence page. Leave out to use the page that is open
+          description: Link or ID of the Confluence page. Leave out only in Rovo, to use the page that is open
 
   function:
     - key: agent-current-decision
