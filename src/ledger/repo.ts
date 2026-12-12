@@ -127,6 +127,7 @@ export interface LedgerRepoOptions {
 }
 
 const MAX_QUOTE = 280;
+const STALE_RUNNING_MS = 15 * 60 * 1000;
 const NOT_REJECTED = "status <> 'rejected'";
 
 // ---- Conversions ----
@@ -243,6 +244,12 @@ export class LedgerRepo {
     await this.db.execute('UPDATE decisions SET subject_id = ? WHERE subject_id = ?', [keepId, dropId]);
     await this.db.execute('UPDATE subject_aliases SET subject_id = ? WHERE subject_id = ?', [keepId, dropId]);
     await this.db.execute('DELETE FROM subjects WHERE id = ?', [dropId]);
+  }
+
+  /** When the newest subject was created (epoch ms), or 0 with none. */
+  async newestSubjectAt(): Promise<number> {
+    const rows = await this.db.select<{ t: number | string | null }>('SELECT MAX(created_at) AS t FROM subjects');
+    return rows[0]?.t == null ? 0 : num(rows[0].t);
   }
 
   /** Everything in the ledger, for the dev export (eval, T20). */
@@ -497,19 +504,24 @@ export class LedgerRepo {
       [this.newId(), sourceAri, version ?? 0, now, now],
     );
     if (inserted > 0) return true;
+    // Deferred and failed jobs retry; a job still "running" after 15 minutes
+    // crashed (functions time out well before that), so it retries too.
     const reclaimed = await this.db.execute(
       `UPDATE jobs SET state = 'running', error = NULL, updated_at = ?
-       WHERE source_ari = ? AND version = ? AND state IN ('deferred', 'failed')`,
-      [now, sourceAri, version ?? 0],
+       WHERE source_ari = ? AND version = ?
+         AND (state IN ('deferred', 'failed') OR (state = 'running' AND updated_at < ?))`,
+      [now, sourceAri, version ?? 0, now - STALE_RUNNING_MS],
     );
     return reclaimed > 0;
   }
 
-  /** Jobs in a state, oldest first (used to requeue deferred and failed work). */
-  async listJobs(state: JobState, limit = 50): Promise<JobRef[]> {
+  /** Ingest jobs in a state, oldest first (used to requeue deferred, failed and stuck work). */
+  async listJobs(state: JobState, limit = 50, olderThanMs = 0): Promise<JobRef[]> {
     const rows = await this.db.select<{ source_ari: string; version: number | string }>(
-      `SELECT source_ari, version FROM jobs WHERE state = ? ORDER BY created_at LIMIT ${clampLimit(limit)}`,
-      [state],
+      `SELECT source_ari, version FROM jobs
+       WHERE state = ? AND source_ari NOT LIKE 'pair:%' AND updated_at <= ?
+       ORDER BY created_at LIMIT ${clampLimit(limit)}`,
+      [state, this.now() - olderThanMs],
     );
     return rows.map((r) => ({ sourceAri: r.source_ari, version: num(r.version) }));
   }

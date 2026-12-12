@@ -1,0 +1,935 @@
+{
+  "decisions": [
+    {
+      "id": "c19e058e-bc4b-46a5-a3ca-e1290902d0ca",
+      "subjectId": "d63dd868-6726-42fb-b5f2-454f3ed2d27b",
+      "choice": "Main Postgres database, in a table called sessions",
+      "rationale": "We already run Postgres and know how to back it up, so there is nothing new to operate.",
+      "quote": "We will store user sessions in our main Postgres database, in a table called sessions.",
+      "ownerAri": null,
+      "ownerName": "Asha Rao",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-09-14T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.983Z",
+      "sources": [
+        {
+          "id": "4a828192-6f52-4a68-a9f9-8c243e3e89da",
+          "decisionId": "c19e058e-bc4b-46a5-a3ca-e1290902d0ca",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3833859",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3833859",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3833859/ADR-001+Where+we+store+user+sessions",
+          "title": "ADR-001: Where we store user sessions"
+        }
+      ]
+    },
+    {
+      "id": "203d4a8e-0c60-4a97-94d0-08cc0246aed5",
+      "subjectId": "7b8896a6-372f-423a-9d8b-ab4732add47b",
+      "choice": "REST with JSON",
+      "rationale": "Everyone knows it and the team's tools support it.",
+      "quote": "We agreed that our services will call each other over REST with JSON.",
+      "ownerAri": null,
+      "ownerName": "Asha Rao",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-09-16T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.069Z",
+      "sources": [
+        {
+          "id": "1282b828-793c-4e8e-b4df-7b4bcbd02914",
+          "decisionId": "203d4a8e-0c60-4a97-94d0-08cc0246aed5",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3833885",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3833885",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3833885/Architecture+meeting+notes+16+September",
+          "title": "Architecture meeting notes, 16 September"
+        }
+      ]
+    },
+    {
+      "id": "51942fb6-0418-48b3-9d5d-3dfa87502e90",
+      "subjectId": "e5007bfb-d444-434b-a39d-d75dae14b074",
+      "choice": "Stripe",
+      "rationale": "It was the quickest to set up in our trial.",
+      "quote": "Decision: we use Stripe as our payment provider.",
+      "ownerAri": null,
+      "ownerName": "Dana Weiss",
+      "confidence": 0.95,
+      "status": "confirmed",
+      "validFrom": "2026-09-18T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.128Z",
+      "sources": [
+        {
+          "id": "0a394d05-bede-4778-8f02-76e1e64f28f2",
+          "decisionId": "51942fb6-0418-48b3-9d5d-3dfa87502e90",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030465",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030465",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030465/Payments+kickoff+notes",
+          "title": "Payments kickoff notes"
+        }
+      ]
+    },
+    {
+      "id": "7967e3f2-593c-4f58-bedf-94f8bd2511ab",
+      "subjectId": "06f038c9-5c25-4a8f-9269-2004bdf270db",
+      "choice": "React",
+      "rationale": "Most of the team has used it and hiring is easier.",
+      "quote": "We will build both with React.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.95,
+      "status": "confirmed",
+      "validFrom": "2026-09-21T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.724Z",
+      "sources": [
+        {
+          "id": "4f4301e4-9210-4386-9aba-1a7375f86481",
+          "decisionId": "7967e3f2-593c-4f58-bedf-94f8bd2511ab",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3604832",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3604832",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3604832/ADR-002+Frontend+framework",
+          "title": "ADR-002: Frontend framework"
+        }
+      ]
+    },
+    {
+      "id": "a65a9c61-94f6-499b-9e44-6cc7014b64a2",
+      "subjectId": "d46df09f-ba62-4b3c-95b6-307116ae6b21",
+      "choice": "Postgres full-text search",
+      "rationale": "It is good enough at about 40,000 products and needs no extra system.",
+      "quote": "We will use the full-text search built into Postgres for product search.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-09-23T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.778Z",
+      "sources": [
+        {
+          "id": "644fa6f7-ef34-41d6-83b0-a79159d8d019",
+          "decisionId": "a65a9c61-94f6-499b-9e44-6cc7014b64a2",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3637259",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3637259",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3637259/Product+search+plan",
+          "title": "Product search plan"
+        }
+      ]
+    },
+    {
+      "id": "f4c71d61-217d-4fbe-b2d9-253dd09657d4",
+      "subjectId": "fca78e45-6307-4bb8-9742-328428762373",
+      "choice": "weekly on Thursdays at 10:00",
+      "rationale": "Support asked for a fixed time so they can prepare.",
+      "quote": "We release once a week, every Thursday at 10:00.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-09-28T00:00:00.000Z",
+      "validTo": "2026-11-23T00:00:00.000Z",
+      "createdAt": "2026-12-12T15:54:15.208Z",
+      "sources": [
+        {
+          "id": "effd1e4f-47cf-48ea-9656-4ae1867b5a02",
+          "decisionId": "f4c71d61-217d-4fbe-b2d9-253dd09657d4",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030491",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030491",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030491/How+we+release",
+          "title": "How we release"
+        }
+      ]
+    },
+    {
+      "id": "536405c4-27e4-48e0-b9db-1337d1cb5348",
+      "subjectId": "58aa67de-b7e9-4687-8fe9-838ae3a0cc04",
+      "choice": "changes merged after Wednesday evening wait for the next week's release",
+      "rationale": "Keeps the weekly Thursday release predictable for support.",
+      "quote": "Anything merged after Wednesday evening waits for the next week.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.8,
+      "status": "confirmed",
+      "validFrom": "2026-09-28T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.579Z",
+      "sources": [
+        {
+          "id": "ec4e6869-3e06-4cab-952a-8e050e6b45ba",
+          "decisionId": "536405c4-27e4-48e0-b9db-1337d1cb5348",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030491",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030491",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030491/How+we+release",
+          "title": "How we release"
+        }
+      ]
+    },
+    {
+      "id": "359c7aac-56c0-4dea-b16c-a12b4093b634",
+      "subjectId": "390b5e26-a059-4c08-94c6-f42b7db1f21f",
+      "choice": "GitHub Actions",
+      "rationale": "Code is already on GitHub and the team won't have to maintain a server.",
+      "quote": "We're moving all builds to GitHub Actions and switching the old build server off at the end of October.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-09-30T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.731Z",
+      "sources": [
+        {
+          "id": "5fb4bb21-f403-4072-8266-220b989955a6",
+          "decisionId": "359c7aac-56c0-4dea-b16c-a12b4093b634",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66419/84901",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66419",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-19?focusedCommentId=84901",
+          "title": "LUMEN-19 Build server keeps failing"
+        }
+      ]
+    },
+    {
+      "id": "a6fc44de-09ae-472b-9ee1-5055b7a3b092",
+      "subjectId": "bc65a29d-291c-4897-85d3-a82c4b880a03",
+      "choice": "switch off at end of October",
+      "rationale": "Builds are moving to GitHub Actions, so the old server is no longer needed.",
+      "quote": "switching the old build server off at the end of October.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.8,
+      "status": "confirmed",
+      "validFrom": "2026-09-30T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.071Z",
+      "sources": [
+        {
+          "id": "e92ab222-0c89-41c9-8d08-3f00852df927",
+          "decisionId": "a6fc44de-09ae-472b-9ee1-5055b7a3b092",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66419/84901",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66419",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-19?focusedCommentId=84901",
+          "title": "LUMEN-19 Build server keeps failing"
+        }
+      ]
+    },
+    {
+      "id": "1de6980d-3366-4b14-94a8-a46b4ae25b4d",
+      "subjectId": "795485d1-7f14-49ee-b04a-50002ea23149",
+      "choice": "save on app server disk",
+      "rationale": "It is the simplest thing that works for the launch.",
+      "quote": "For the first version we save product photos on the disk of the app servers.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.85,
+      "status": "confirmed",
+      "validFrom": "2026-10-02T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.732Z",
+      "sources": [
+        {
+          "id": "dd254a55-ac70-467d-9c08-03956ceff743",
+          "decisionId": "1de6980d-3366-4b14-94a8-a46b4ae25b4d",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3506739",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3506739",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3506739/Product+photos+first+version",
+          "title": "Product photos: first version"
+        }
+      ]
+    },
+    {
+      "id": "b88a90e7-c53c-4287-b1ef-f9fa11770338",
+      "subjectId": "5b835883-7b03-453a-bb68-c57f17be2497",
+      "choice": "JSON, one object per line",
+      "rationale": "So logs from every service can be searched the same way.",
+      "quote": "every service writes its logs as JSON, one object per line.",
+      "ownerAri": null,
+      "ownerName": "Ben Ortiz",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-10-06T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.749Z",
+      "sources": [
+        {
+          "id": "f6540b7e-1b47-4fb9-b9ce-01cbe82c0d16",
+          "decisionId": "b88a90e7-c53c-4287-b1ef-f9fa11770338",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66416/84902",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66416",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-16?focusedCommentId=84902",
+          "title": "LUMEN-16 Logs are hard to search"
+        }
+      ]
+    },
+    {
+      "id": "f22cad02-3264-4da8-adab-62021a258540",
+      "subjectId": "2036b0c5-2db2-497f-b422-4f402e36d0a1",
+      "choice": "whole number of cents",
+      "rationale": "Adding decimal prices caused rounding differences that made order totals off by one cent.",
+      "quote": "From now on we store every amount of money as a whole number of cents.",
+      "ownerAri": null,
+      "ownerName": "Dana Weiss",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-10-08T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.029Z",
+      "sources": [
+        {
+          "id": "a4d3691e-60a3-4794-a619-90a951ea5681",
+          "decisionId": "f22cad02-3264-4da8-adab-62021a258540",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66417/84903",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66417",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-17?focusedCommentId=84903",
+          "title": "LUMEN-17 Order totals are off by one cent"
+        }
+      ]
+    },
+    {
+      "id": "7c054a9f-c790-4a13-94e6-85cde06e358f",
+      "subjectId": "69a92eea-6a4b-41cd-b987-8b1db593a7ae",
+      "choice": "100 requests per minute per customer",
+      "rationale": "Protects the database that the shop itself uses.",
+      "quote": "Each customer can make 100 requests per minute.",
+      "ownerAri": null,
+      "ownerName": "Ben Ortiz",
+      "confidence": 0.85,
+      "status": "confirmed",
+      "validFrom": "2026-10-12T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.288Z",
+      "sources": [
+        {
+          "id": "63298bc7-cdc7-4cdb-997e-88b73020b22c",
+          "decisionId": "7c054a9f-c790-4a13-94e6-85cde06e358f",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3538963",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3538963",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3538963/Public+API+limits",
+          "title": "Public API limits"
+        }
+      ]
+    },
+    {
+      "id": "604f32b1-dcb5-465c-838f-fe34bc36ea8a",
+      "subjectId": "496c1435-58a9-4c24-becf-04c2252eac34",
+      "choice": "Sentry",
+      "rationale": "It groups repeated errors, which the other tool did not.",
+      "quote": "We've picked Sentry for error tracking, in the shop and in the seller dashboard.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-10-15T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.167Z",
+      "sources": [
+        {
+          "id": "b8c6126f-3100-4e99-8b11-6f8c4f6e1be3",
+          "decisionId": "604f32b1-dcb5-465c-838f-fe34bc36ea8a",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66418/84904",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66418",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-18?focusedCommentId=84904",
+          "title": "LUMEN-18 Nobody notices frontend errors"
+        }
+      ]
+    },
+    {
+      "id": "6d576127-165a-4fd8-94ca-42e6af615d3b",
+      "subjectId": "caa6d4b2-2842-45bd-b9e2-a6f8c8267965",
+      "choice": "keep orders for 7 years",
+      "rationale": "Accountants need them for tax checks.",
+      "quote": "We keep orders for 7 years, because our accountants need them for tax checks.",
+      "ownerAri": null,
+      "ownerName": "Asha Rao",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-10-21T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.144Z",
+      "sources": [
+        {
+          "id": "50e89603-f537-4b10-a3de-872d9cc8fd63",
+          "decisionId": "6d576127-165a-4fd8-94ca-42e6af615d3b",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3768322",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3768322",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3768322/How+long+we+keep+customer+data",
+          "title": "How long we keep customer data"
+        }
+      ]
+    },
+    {
+      "id": "d36e36e8-7cfc-4cd9-a121-e0daa94d96ce",
+      "subjectId": "28af2a1b-e7b9-4526-8c8d-461d19423b28",
+      "choice": "LaunchDarkly",
+      "rationale": "Building an in-house feature flag system would take a month the team does not have.",
+      "quote": "Decision after the trial: we use LaunchDarkly for feature flags and won't build our own.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.95,
+      "status": "confirmed",
+      "validFrom": "2026-10-26T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.881Z",
+      "sources": [
+        {
+          "id": "300db1bb-af27-446d-b763-d287976e66ff",
+          "decisionId": "d36e36e8-7cfc-4cd9-a121-e0daa94d96ce",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66420/84906",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66420",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-20?focusedCommentId=84906",
+          "title": "LUMEN-20 Turn features on for some customers first"
+        }
+      ]
+    },
+    {
+      "id": "3544d21c-9b99-422d-b921-d4b30b3d5a40",
+      "subjectId": "18ac9b66-5593-4f07-976b-00496031cb5d",
+      "choice": "gRPC",
+      "rationale": "Breaking JSON changes between services reached customers; the shared contract catches breaking changes at build time.",
+      "quote": "Services now call each other with gRPC instead of REST.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-02T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.482Z",
+      "sources": [
+        {
+          "id": "0717d745-9ecf-48ad-8280-1e6295553a8d",
+          "decisionId": "3544d21c-9b99-422d-b921-d4b30b3d5a40",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030515",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030515",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030515/ADR-003+gRPC+for+internal+calls",
+          "title": "ADR-003: gRPC for internal calls"
+        }
+      ]
+    },
+    {
+      "id": "19c36763-8cd1-42b7-861e-8ebba5910195",
+      "subjectId": "d2a55678-18d7-42bd-9ceb-aebcc1556d9f",
+      "choice": "REST",
+      "rationale": "REST is kept for the public API only.",
+      "quote": "REST stays for the public API only.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.7,
+      "status": "proposed",
+      "validFrom": "2026-11-02T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.821Z",
+      "sources": [
+        {
+          "id": "eb961156-5447-4da1-80a3-9c7a5d61d954",
+          "decisionId": "19c36763-8cd1-42b7-861e-8ebba5910195",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030515",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/4030515",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030515/ADR-003+gRPC+for+internal+calls",
+          "title": "ADR-003: gRPC for internal calls"
+        }
+      ]
+    },
+    {
+      "id": "fd85737d-47d6-4857-88a7-67c00763b44f",
+      "subjectId": "b3f31300-86b7-4ee0-943d-80b95063be5c",
+      "choice": "require a second login step for every seller account",
+      "rationale": "A stolen password alone must not be enough to take over a seller account.",
+      "quote": "We will require a second login step for every seller account, starting 1 December.",
+      "ownerAri": null,
+      "ownerName": "Asha Rao",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-04T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.945Z",
+      "sources": [
+        {
+          "id": "498e5998-85b2-4e68-940b-40a807c14f73",
+          "decisionId": "fd85737d-47d6-4857-88a7-67c00763b44f",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66421/84907",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66421",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-21?focusedCommentId=84907",
+          "title": "LUMEN-21 Seller accounts were taken over"
+        }
+      ]
+    },
+    {
+      "id": "f5a49c33-85d1-4227-a01c-0d1ce474894c",
+      "subjectId": "5b835883-7b03-453a-bb68-c57f17be2497",
+      "choice": "JSON logs for every service",
+      "rationale": "Plain text logs were rejected; JSON logs are the standard across services, as agreed in October.",
+      "quote": "No, we're sticking with JSON logs for every service, same as we agreed in October.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-06T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.271Z",
+      "sources": [
+        {
+          "id": "9ac391ee-893a-4127-9e5b-0febbfb5be0d",
+          "decisionId": "f5a49c33-85d1-4227-a01c-0d1ce474894c",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66416/84908",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66416",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-16?focusedCommentId=84908",
+          "title": "LUMEN-16 Logs are hard to search"
+        }
+      ]
+    },
+    {
+      "id": "a5a1d4e7-bd33-4a62-a9e5-15842b02907b",
+      "subjectId": "465919a0-31cf-4676-abf0-f9f6e77ce794",
+      "choice": "Adyen (switching from Stripe)",
+      "rationale": "Adyen costs about a third less for European cards, most customers pay with European cards, and the contract is signed.",
+      "quote": "We're switching card payments from Stripe to Adyen.",
+      "ownerAri": null,
+      "ownerName": "Dana Weiss",
+      "confidence": 0.95,
+      "status": "confirmed",
+      "validFrom": "2026-11-09T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.891Z",
+      "sources": [
+        {
+          "id": "c48e0c0e-1aca-4e7d-94c6-90e5bd2af30a",
+          "decisionId": "a5a1d4e7-bd33-4a62-a9e5-15842b02907b",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66408/84909",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66408",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-8?focusedCommentId=84909",
+          "title": "LUMEN-8 Review payment fees"
+        }
+      ]
+    },
+    {
+      "id": "a4214daf-c30f-4154-b51c-36c385cdd0e2",
+      "subjectId": "d535470e-3a22-4533-a43e-4053ae57510c",
+      "choice": "OpenSearch",
+      "rationale": "Postgres search cannot handle typos well, as shown by testing on real products.",
+      "quote": "so catalog search moves to OpenSearch.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-12T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.246Z",
+      "sources": [
+        {
+          "id": "9e6475c9-8159-422b-a9ec-21b3566b599f",
+          "decisionId": "a4214daf-c30f-4154-b51c-36c385cdd0e2",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66409/84910",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66409",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-9?focusedCommentId=84910",
+          "title": "LUMEN-9 Search misses products with typos"
+        }
+      ]
+    },
+    {
+      "id": "503c116d-9bcb-4d1c-8623-051eb8b8e2ac",
+      "subjectId": "15bd952d-693f-4f33-bcc7-1951d6988676",
+      "choice": "Amazon S3",
+      "rationale": "App servers are running out of disk, so new and existing seller images move off the app servers.",
+      "quote": "New and existing seller images go to Amazon S3, and we stop saving them on the app servers.",
+      "ownerAri": null,
+      "ownerName": "Ben Ortiz",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-16T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.023Z",
+      "sources": [
+        {
+          "id": "a4ed9c59-2b06-49e8-9452-ee96559b0555",
+          "decisionId": "503c116d-9bcb-4d1c-8623-051eb8b8e2ac",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66413/84911",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66413",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-13?focusedCommentId=84911",
+          "title": "LUMEN-13 App servers are running out of disk"
+        }
+      ]
+    },
+    {
+      "id": "5cadbd08-f944-4e4c-a484-9f20e19faaef",
+      "subjectId": "6d1915b4-c2cc-43d4-968f-c428b3cb2a14",
+      "choice": "Redis",
+      "rationale": "Postgres cannot keep up with the write volume on the busiest session table at peak.",
+      "quote": "We're moving the session store to Redis from next sprint.",
+      "ownerAri": null,
+      "ownerName": "Ben Ortiz",
+      "confidence": 0.85,
+      "status": "confirmed",
+      "validFrom": "2026-11-20T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.696Z",
+      "sources": [
+        {
+          "id": "2821d4a4-bfa4-4bda-89e3-b0c31bda3570",
+          "decisionId": "5cadbd08-f944-4e4c-a484-9f20e19faaef",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66403/84913",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66403",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-3?focusedCommentId=84913",
+          "title": "LUMEN-3 Checkout is slow at peak traffic"
+        }
+      ]
+    },
+    {
+      "id": "bf0c0adc-0df5-4dc2-a5d5-2e516c3f6aec",
+      "subjectId": "fca78e45-6307-4bb8-9742-328428762373",
+      "choice": "continuous releases: every change goes live as soon as it is merged and tests pass (no Thursday releases)",
+      "rationale": "Small releases are easier to fix, and support is fine with it.",
+      "quote": "no more Thursday releases. Every change goes live as soon as it is merged and the tests pass.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-23T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.401Z",
+      "sources": [
+        {
+          "id": "70e97534-c701-4d25-9486-e267440a7915",
+          "decisionId": "bf0c0adc-0df5-4dc2-a5d5-2e516c3f6aec",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66411/84914",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66411",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-11?focusedCommentId=84914",
+          "title": "LUMEN-11 Releases are too big to debug"
+        }
+      ]
+    },
+    {
+      "id": "36f7f1c3-7f21-42c5-acb4-777ab68f2048",
+      "subjectId": "e0d78d2b-50f7-44cd-9974-a059992a2480",
+      "choice": "Every gRPC call between services must set a time limit of 2 seconds unless there is a good reason",
+      "rationale": "Checkout waited forever for a response during the 24 November outage, so calls must not hang indefinitely.",
+      "quote": "Every gRPC call between our services must now set a time limit, 2 seconds unless there's a good reason.",
+      "ownerAri": null,
+      "ownerName": "Chen Li",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-11-27T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.285Z",
+      "sources": [
+        {
+          "id": "33702a37-7e1c-48dc-980f-81ac084665ef",
+          "decisionId": "36f7f1c3-7f21-42c5-acb4-777ab68f2048",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66405/84915",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66405",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-5?focusedCommentId=84915",
+          "title": "LUMEN-5 Follow-up: checkout outage on 24 November"
+        }
+      ]
+    },
+    {
+      "id": "b687b94f-6792-4890-b17b-c479e3452cb4",
+      "subjectId": "a1470c91-6977-406b-b492-c275f01e6d3e",
+      "choice": "whole number of cents (keep existing rule)",
+      "rationale": "The team looked at decimals again for refunds and saw no reason to change the existing rule.",
+      "quote": "Refund amounts follow the rule we already have: all money is stored as a whole number of cents.",
+      "ownerAri": null,
+      "ownerName": "Dana Weiss",
+      "confidence": 0.8,
+      "status": "confirmed",
+      "validFrom": "2026-11-30T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.691Z",
+      "sources": [
+        {
+          "id": "660f2a80-5e73-4df6-a845-2fecf265a7a7",
+          "decisionId": "b687b94f-6792-4890-b17b-c479e3452cb4",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3997707",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3997707",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3997707/Refunds+how+amounts+work",
+          "title": "Refunds: how amounts work"
+        }
+      ]
+    },
+    {
+      "id": "8f1794bf-806a-4874-9012-398576e79e9f",
+      "subjectId": "c7e624cd-5541-4b1b-a4d2-df7b90c8ec1b",
+      "choice": "No nightly cleanup job; rely on Redis expiry",
+      "rationale": "Redis removes each session by itself after inactivity, so a cleanup job is unnecessary.",
+      "quote": "With sessions in Redis we don't need a cleanup job.",
+      "ownerAri": null,
+      "ownerName": "Ben Ortiz",
+      "confidence": 0.85,
+      "status": "confirmed",
+      "validFrom": "2026-12-01T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.162Z",
+      "sources": [
+        {
+          "id": "8a8146b6-dcc4-4170-9a6f-5cb368f6212c",
+          "decisionId": "8f1794bf-806a-4874-9012-398576e79e9f",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66402/84916",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66402",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-2?focusedCommentId=84916",
+          "title": "LUMEN-2 Nightly job to clear expired sessions"
+        }
+      ]
+    },
+    {
+      "id": "62bee8ae-09f1-4463-ad41-6bbdf7e3105e",
+      "subjectId": "cd2028ec-020c-4bc1-b02b-e1db10de404c",
+      "choice": "30 minutes of inactivity",
+      "rationale": "This is the limit agreed with support.",
+      "quote": "Redis removes each session by itself after 30 minutes without activity. That's the limit we agreed with support.",
+      "ownerAri": null,
+      "ownerName": "Ben Ortiz",
+      "confidence": 0.8,
+      "status": "confirmed",
+      "validFrom": "2026-12-01T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.481Z",
+      "sources": [
+        {
+          "id": "a224eba0-fe20-4059-8814-1867852a6003",
+          "decisionId": "62bee8ae-09f1-4463-ad41-6bbdf7e3105e",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66402/84916",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66402",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-2?focusedCommentId=84916",
+          "title": "LUMEN-2 Nightly job to clear expired sessions"
+        }
+      ]
+    },
+    {
+      "id": "cf8492e8-9b5e-4ea2-9e70-d263218b896d",
+      "subjectId": "8acfa527-d85d-4a0d-a85e-0528a7a782f2",
+      "choice": "keep orders for 2 years and delete older orders",
+      "rationale": "To keep the order list fast.",
+      "quote": "To keep the order list fast, we only keep orders for 2 years and delete anything older.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-12-04T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.581Z",
+      "sources": [
+        {
+          "id": "4bf20854-a7fa-448d-b159-3ce108b4fa7d",
+          "decisionId": "cf8492e8-9b5e-4ea2-9e70-d263218b896d",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66415/84918",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66415",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-15?focusedCommentId=84918",
+          "title": "LUMEN-15 Old orders slow down the order list"
+        }
+      ]
+    },
+    {
+      "id": "e6c3f97b-e2b6-4fdd-8e59-aabf511a6144",
+      "subjectId": "fca78e45-6307-4bb8-9742-328428762373",
+      "choice": "no releases between 18 December and 2 January",
+      "rationale": "Freeze over the holiday period.",
+      "quote": "nothing goes live between 18 December and 2 January.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.8,
+      "status": "confirmed",
+      "validFrom": "2026-12-07T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:16.048Z",
+      "sources": [
+        {
+          "id": "36a1ba8a-5874-4bf8-8fea-d26f1015571f",
+          "decisionId": "e6c3f97b-e2b6-4fdd-8e59-aabf511a6144",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3932162",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3932162",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3932162/Holiday+plan+2026",
+          "title": "Holiday plan 2026"
+        }
+      ]
+    },
+    {
+      "id": "e0de510c-24ef-4ba1-bea3-550426159b1d",
+      "subjectId": "20fe4b0d-c4a4-4b95-9247-b8e25ee0be77",
+      "choice": "Asha and Ben are on call",
+      "rationale": "Staffing for the office closure period.",
+      "quote": "Asha and Ben are on call.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.6,
+      "status": "proposed",
+      "validFrom": "2026-12-07T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:17.448Z",
+      "sources": [
+        {
+          "id": "49bbacfd-ba98-4e71-9ffb-13839bff3a62",
+          "decisionId": "e0de510c-24ef-4ba1-bea3-550426159b1d",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3932162",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3932162",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3932162/Holiday+plan+2026",
+          "title": "Holiday plan 2026"
+        }
+      ]
+    },
+    {
+      "id": "a6e50adf-0972-42f2-8dec-1d03bdc3cbb1",
+      "subjectId": "e5007bfb-d444-434b-a39d-d75dae14b074",
+      "choice": "Adyen",
+      "rationale": "Stripe offered a discount to stay, which was declined; the move goes ahead as planned.",
+      "quote": "We said no, Adyen is still our payment provider and the move goes ahead as planned.",
+      "ownerAri": null,
+      "ownerName": "Dana Weiss",
+      "confidence": 0.8,
+      "status": "proposed",
+      "validFrom": "2026-12-08T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.518Z",
+      "sources": [
+        {
+          "id": "f54cd807-2e28-4fc7-8c7f-98a1df76f673",
+          "decisionId": "a6e50adf-0972-42f2-8dec-1d03bdc3cbb1",
+          "ari": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue-comment/66406/84919",
+          "containerAri": "ari:cloud:jira:cbb48034-255a-4bf5-82cc-3894a6de1a74:issue/66406",
+          "kind": "jira-comment",
+          "version": null,
+          "url": "https://api.atlassian.com/browse/LUMEN-6?focusedCommentId=84919",
+          "title": "LUMEN-6 Set up card payments"
+        }
+      ]
+    },
+    {
+      "id": "9a66cd59-a593-4a45-be79-044c9f899f9c",
+      "subjectId": "3dfe6abc-5750-427a-8d77-82edf92b8f43",
+      "choice": "Last two versions of Chrome, Safari, Firefox and Edge",
+      "rationale": "Chosen browsers cover 97% of visitors.",
+      "quote": "We support the last two versions of Chrome, Safari, Firefox and Edge.",
+      "ownerAri": null,
+      "ownerName": "Tom Okafor",
+      "confidence": 0.9,
+      "status": "confirmed",
+      "validFrom": "2026-12-10T00:00:00.000Z",
+      "validTo": null,
+      "createdAt": "2026-12-12T15:54:15.293Z",
+      "sources": [
+        {
+          "id": "b3d56e67-6f19-4ffc-8000-d62840b22e96",
+          "decisionId": "9a66cd59-a593-4a45-be79-044c9f899f9c",
+          "ari": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3932184",
+          "containerAri": "ari:cloud:confluence:cbb48034-255a-4bf5-82cc-3894a6de1a74:page/3932184",
+          "kind": "confluence-page",
+          "version": 1,
+          "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3932184/Which+browsers+we+support",
+          "title": "Which browsers we support"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "aa5033dc-7319-44f5-b4d9-567fd6743419",
+      "fromId": "bf0c0adc-0df5-4dc2-a5d5-2e516c3f6aec",
+      "toId": "f4c71d61-217d-4fbe-b2d9-253dd09657d4",
+      "type": "SUPERSEDES",
+      "classifiedBy": "llm",
+      "confidence": 0.95,
+      "at": "2026-12-12T15:54:16.408Z"
+    },
+    {
+      "id": "df1676e8-8323-4ed8-8871-19e8b117a6ad",
+      "fromId": "f5a49c33-85d1-4227-a01c-0d1ce474894c",
+      "toId": "b88a90e7-c53c-4287-b1ef-f9fa11770338",
+      "type": "REAFFIRMS",
+      "classifiedBy": "llm",
+      "confidence": 0.93,
+      "at": "2026-12-12T15:54:16.717Z"
+    },
+    {
+      "id": "a4e073f9-406a-47f5-8fdf-5d222ea3443a",
+      "fromId": "a6e50adf-0972-42f2-8dec-1d03bdc3cbb1",
+      "toId": "51942fb6-0418-48b3-9d5d-3dfa87502e90",
+      "type": "CONTRADICTS",
+      "classifiedBy": "llm",
+      "confidence": 0.6,
+      "at": "2026-12-12T15:54:16.768Z"
+    },
+    {
+      "id": "25e4ebdf-76fa-497c-9bb5-c1da1dab4b97",
+      "fromId": "e6c3f97b-e2b6-4fdd-8e59-aabf511a6144",
+      "toId": "bf0c0adc-0df5-4dc2-a5d5-2e516c3f6aec",
+      "type": "REFINES",
+      "classifiedBy": "llm",
+      "confidence": 0.85,
+      "at": "2026-12-12T15:54:17.096Z"
+    },
+    {
+      "id": "119a76c2-0aed-4689-9f7c-eba56f19feea",
+      "fromId": "e6c3f97b-e2b6-4fdd-8e59-aabf511a6144",
+      "toId": "f4c71d61-217d-4fbe-b2d9-253dd09657d4",
+      "type": "REFINES",
+      "classifiedBy": "llm",
+      "confidence": 0.6,
+      "at": "2026-12-12T15:54:17.142Z"
+    }
+  ]
+}

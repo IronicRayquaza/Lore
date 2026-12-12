@@ -216,5 +216,17 @@ describe('LedgerRepo', () => {
       expect(await repo.claimJob(COMMENT, null)).toBe(false);
       await repo.finishJob(PAGE, 3, { state: 'done', tokensUsed: 1234 });
     });
+
+    it('retries a job stuck in running after 15 minutes, not before', async () => {
+      let now = Date.parse('2026-12-12T00:00:00.000Z');
+      const r = new LedgerRepo({ db: createSqliteExecutor(), now: () => now });
+      expect(await r.claimJob(PAGE, 1)).toBe(true);
+      now += 5 * 60 * 1000;
+      expect(await r.claimJob(PAGE, 1)).toBe(false);
+      expect(await r.listJobs('running', 10, 15 * 60 * 1000)).toEqual([]);
+      now += 11 * 60 * 1000;
+      expect(await r.listJobs('running', 10, 15 * 60 * 1000)).toEqual([{ sourceAri: PAGE, version: 1 }]);
+      expect(await r.claimJob(PAGE, 1)).toBe(true);
+    });
   });
 });

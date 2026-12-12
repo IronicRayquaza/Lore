@@ -3,6 +3,8 @@ import { Queue } from '@forge/events';
 import type { AsyncEvent } from '@forge/events';
 import { createBudget, settingsFromEnv } from '../extract/budget';
 import { LedgerRepo } from '../ledger/repo';
+import { kvs } from '@forge/kvs';
+import { consolidateSubjects } from '../resolve/consolidate';
 import { reconcileSubject } from '../resolve/reconcile';
 import { createClassifier } from '../resolve/supersede';
 import { cloudIdFromInstallContext } from './aris';
@@ -24,6 +26,9 @@ const REQUEUE_PER_TICK = 50;
 const RECONCILE_PER_TICK = 25;
 /** Let parallel ingest jobs finish before comparing decisions. */
 const RECONCILE_DELAY_SECONDS = 60;
+/** A job still running after this long crashed; the tick requeues it. */
+const STUCK_AFTER_MS = 15 * 60 * 1000;
+const CONSOLIDATE_MARKER_KEY = 'consolidate:newest-subject-at';
 
 type Obj = Record<string, unknown>;
 
@@ -52,9 +57,13 @@ export async function onBackfill(_event?: Obj, context?: Obj): Promise<void> {
   // Retries and the sweep can call the LLM, so they only run while it is on.
   if (settingsFromEnv().enabled) {
     const repo = new LedgerRepo();
-    const retry = [...(await repo.listJobs('deferred', REQUEUE_PER_TICK)), ...(await repo.listJobs('failed', REQUEUE_PER_TICK))];
+    const retry = [
+      ...(await repo.listJobs('deferred', REQUEUE_PER_TICK)),
+      ...(await repo.listJobs('failed', REQUEUE_PER_TICK)),
+      ...(await repo.listJobs('running', REQUEUE_PER_TICK, STUCK_AFTER_MS)),
+    ];
     jobs.push(...retry.slice(0, REQUEUE_PER_TICK));
-    await enqueueReconcile(await repo.subjectsWithSeveralCurrent(RECONCILE_PER_TICK), 0);
+    await enqueueConsolidate(0);
   }
   await enqueue(jobs);
   console.log('ingest: backfill tick enqueued', jobs.length);
@@ -69,12 +78,29 @@ export async function onIngestJob(event: AsyncEvent): Promise<void> {
     budget: createBudget(),
   });
   console.log('ingest: job', job.sourceAri, outcome);
-  if (outcome.status === 'done') await enqueueReconcile(outcome.subjectIds, RECONCILE_DELAY_SECONDS);
+  if (outcome.status === 'done' && outcome.decisionIds.length > 0) await enqueueConsolidate(RECONCILE_DELAY_SECONDS);
 }
 
-/** Queue consumer: reconcile one subject (runs one at a time). */
+/**
+ * Reconcile queue consumer (one at a time): either consolidate subjects and
+ * then queue a reconcile for every subject with something to compare, or
+ * reconcile one subject.
+ */
 export async function onReconcileJob(event: AsyncEvent): Promise<void> {
-  const subjectId = String((event.body as { subjectId?: unknown }).subjectId ?? '');
+  const body = event.body as { kind?: unknown; subjectId?: unknown };
+  if (body.kind === 'consolidate') {
+    const repo = new LedgerRepo();
+    const result = await consolidateSubjects({
+      repo,
+      budget: createBudget(),
+      getMarker: () => kvs.get<number>(CONSOLIDATE_MARKER_KEY),
+      setMarker: (value) => kvs.set(CONSOLIDATE_MARKER_KEY, value),
+    });
+    console.log('consolidate:', result);
+    await enqueueReconcile(await repo.subjectsWithSeveralCurrent(RECONCILE_PER_TICK), 0);
+    return;
+  }
+  const subjectId = String(body.subjectId ?? '');
   if (!subjectId) return;
   const result = await reconcileSubject(subjectId, {
     repo: new LedgerRepo(),
@@ -91,6 +117,12 @@ export async function enqueue(jobs: IngestJob[]): Promise<void> {
   }
 }
 
+const SERIAL = { key: 'reconcile', limit: 1 };
+
+export async function enqueueConsolidate(delayInSeconds: number): Promise<void> {
+  await reconcileQueue.push([{ body: { kind: 'consolidate' }, delayInSeconds, concurrency: SERIAL }]);
+}
+
 /** One subject per event; concurrency 1 so reconciles never race each other. */
 export async function enqueueReconcile(subjectIds: string[], delayInSeconds: number): Promise<void> {
   const unique = [...new Set(subjectIds)];
@@ -99,7 +131,7 @@ export async function enqueueReconcile(subjectIds: string[], delayInSeconds: num
       unique.slice(i, i + PUSH_BATCH).map((subjectId) => ({
         body: { subjectId },
         delayInSeconds,
-        concurrency: { key: 'reconcile', limit: 1 },
+        concurrency: SERIAL,
       })),
     );
   }
