@@ -75,13 +75,39 @@ const COMMON = new Set([
   'request', 'server', 'service', 'shared', 'site', 'storage', 'store', 'support', 'system', 'table', 'team', 'time', 'tool',
   'type', 'user', 'version', 'week', 'year',
 ]);
-const singular = (w: string) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
-const telling = (w: string) => w.length >= 3 && !COMMON.has(singular(w));
-const mentionsWord = (text: string, w: string) => mentions(text, singular(w)) || mentions(text, `${singular(w)}s`);
+/** "policies" -> "policy", "indexes" -> "index", "sessions" -> "session"; "class" stays. */
+export function singular(w: string): string {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.length > 4 && (w.endsWith('sses') || w.endsWith('xes'))) return w.slice(0, -2);
+  return w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+}
+/** The plural a plan would write: "policy" -> "policies", "index" -> "indexes". */
+function plural(w: string): string {
+  if (/[^aeiou]y$/.test(w)) return `${w.slice(0, -1)}ies`;
+  return w.endsWith('ss') || w.endsWith('x') ? `${w}es` : `${w}s`;
+}
+/**
+ * Every spelling of a word a plan might use. "-ies" could come from "-y"
+ * ("policies") or "-ie" ("cookies"), so both are kept.
+ */
+export function wordForms(w: string): string[] {
+  const one = singular(w);
+  const forms = new Set([w, one, plural(one), `${one}s`]);
+  if (one !== w && w.endsWith('ies')) forms.add(w.slice(0, -1));
+  return [...forms];
+}
+const telling = (w: string) => w.length >= 3 && !wordForms(w).some((f) => COMMON.has(f));
+const mentionsWord = (text: string, w: string) => wordForms(w).some((f) => mentions(text, f));
 
 /** Subject words a plan can be recognised by: "session", not "user" or "storage". */
 export function subjectWords(s: Subject): string[] {
-  return [...new Set([s.canonicalName, ...s.aliases].flatMap(contentWords).map(singular).filter(telling))];
+  // Raw words, not contentWords' output: it trims "policies" to "policie".
+  const words = [s.canonicalName, ...s.aliases]
+    .flatMap((name) => normalizeAlias(name).split(/[^a-z0-9]+/))
+    .filter((w) => contentWords(w).length > 0 && telling(w));
+  const byKey = new Map<string, string>();
+  for (const w of words) if (!byKey.has(singular(w))) byKey.set(singular(w), w);
+  return [...byKey.values()];
 }
 
 /**
@@ -89,7 +115,8 @@ export function subjectWords(s: Subject): string[] {
  * to hold both a subject word and the choice. Either alone proves nothing.
  */
 function followsNearby(sentences: string[], words: string[], d: Decision): string | undefined {
-  const choice = choiceWords(d.choice).filter((w) => telling(w) && !words.includes(singular(w)));
+  const keys = new Set(words.map(singular));
+  const choice = choiceWords(d.choice).filter((w) => telling(w) && !keys.has(singular(w)));
   const has = (text: string, list: string[]) => list.some((w) => mentionsWord(text, w));
   return sentences.find((s, i) => {
     const around = [sentences[i - 1], s, sentences[i + 1]].filter(Boolean).join(' ');
@@ -230,6 +257,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         if ([s.canonicalName, ...s.aliases].some((a) => mentions(text, a))) matched.set(s.id, s);
         else if (!matched.has(s.id) && subjectWords(s).some((w) => mentionsWord(text, w))) unnamed.push(s);
       }
+      // Look up the subjects sharing the most words with the plan first, so a
+      // word that many subjects share can't push the right one past the cap.
+      const shared = new Map(unnamed.map((s) => [s.id, subjectWords(s).filter((w) => mentionsWord(text, w)).length]));
+      unnamed.sort((a, b) => shared.get(b.id)! - shared.get(a.id)!);
       const isUnnamed = new Set(unnamed.slice(0, MAX_UNNAMED).map((s) => s.id));
       for (const s of unnamed) if (isUnnamed.has(s.id)) matched.set(s.id, s);
 

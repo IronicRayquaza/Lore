@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ACTION_SCHEMAS } from '../packages/schema';
-import { choiceWords, createLedgerActions } from '../src/actions';
+import { choiceWords, createLedgerActions, singular, subjectWords, wordForms } from '../src/actions';
 import { draftToStorage } from '../src/actions/confluence';
 import { memoryReviewLog, undoReviews } from '../src/actions/review-log';
 import { allowAll, type CanView } from '../src/actions/visibility';
@@ -125,6 +125,44 @@ describe('real action layer', () => {
     ]) {
       expect((await actions.checkConflicts({ plan })).findings, plan).toEqual([]);
     }
+  });
+
+  it('checkConflicts looks up the subjects sharing the most plan words first', async () => {
+    const { repo, actions } = await ledger();
+    // 16 subjects that share only "migration" with the plan, all sorted before the real one.
+    for (const letter of 'abcdefghijklmnop') await repo.createSubject(`migration ${letter}`);
+    const payments = await repo.createSubject('payment provider migration');
+    const add = (choice: string, date: string) =>
+      repo.insertDecision({
+        subjectId: payments.id,
+        choice,
+        rationale: 'r',
+        quote: 'q',
+        ownerAri: null,
+        ownerName: 'Dana Weiss',
+        confidence: 0.9,
+        status: 'confirmed',
+        validFrom: `${date}T00:00:00.000Z`,
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+      });
+    const stripe = await add('Stripe', '2026-09-18');
+    const adyen = await add('Adyen', '2026-11-09');
+    await repo.closeValidity(stripe.id, adyen.validFrom);
+    const out = await actions.checkConflicts({ plan: "Migration plan: we'll take card payments through Stripe." });
+    expect(out.findings).toEqual([expect.objectContaining({ verdict: 'conflicts', supersededMatch: expect.objectContaining({ choice: 'Stripe' }) })]);
+  });
+
+  it('subject words handle -ies and -es plurals', () => {
+    expect(singular('policies')).toBe('policy');
+    expect(singular('indexes')).toBe('index');
+    expect(singular('classes')).toBe('class');
+    expect(singular('sessions')).toBe('session');
+    expect(wordForms('policy')).toContain('policies');
+    expect(wordForms('cookies')).toEqual(expect.arrayContaining(['cookie', 'cookies']));
+    const subject = (canonicalName: string) => ({ canonicalName, aliases: [] }) as unknown as Parameters<typeof subjectWords>[0];
+    // "policy" is too common to say what a plan is about, in either spelling.
+    expect(subjectWords(subject('data retention policies'))).toEqual(['retention']);
+    expect(subjectWords(subject('session cookies'))).toEqual(['session', 'cookies']);
   });
 
   it('listSubjects and listReviewQueue match the contract', async () => {
