@@ -65,8 +65,6 @@ export function choiceWords(choice: string): string[] {
     .filter((w) => w.length >= 3 && !FILLER.has(w) && !/^\d+$/.test(w));
 }
 
-const follows = (text: string, d: Decision) => choiceWords(d.choice).some((w) => mentions(text, w));
-
 /** Words too common to say what a plan is about, as a subject or as a choice. */
 const COMMON = new Set([
   'account', 'activity', 'amount', 'api', 'app', 'application', 'backend', 'cache', 'change', 'code', 'customer', 'daily',
@@ -108,6 +106,18 @@ export function subjectWords(s: Subject): string[] {
   const byKey = new Map<string, string>();
   for (const w of words) if (!byKey.has(singular(w))) byKey.set(singular(w), w);
   return [...byKey.values()];
+}
+
+/**
+ * For a plan that names the subject: the choice has to show up by a word of its
+ * own. A subject word inside the choice ("Redis removes sessions") proves
+ * nothing, unless the choice has no other words.
+ */
+function follows(text: string, words: string[], d: Decision): boolean {
+  const keys = new Set(words.map(singular));
+  const all = choiceWords(d.choice);
+  const own = all.filter((w) => telling(w) && !keys.has(singular(w)));
+  return (own.length > 0 ? own : all).some((w) => mentions(text, w));
 }
 
 /**
@@ -272,8 +282,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         const plannedIn = (d: Decision) =>
           isUnnamed.has(subject.id)
             ? followsNearby(sentences, words, d)
-            : follows(text, d)
-              ? (sentences.find((s) => follows(s, d)) ?? plan)
+            : follows(text, words, d)
+              ? (sentences.find((s) => follows(s, words, d)) ?? plan)
               : undefined;
         const followsCurrent = current.some((d) => plannedIn(d));
         const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && plannedIn(d));
