@@ -5,7 +5,9 @@
 //
 // No LLM calls here, so none of these actions costs anything:
 // - checkConflicts matches subjects by alias and decisions by the words of
-//   their choice (free). A Haiku judgement can come later behind LLM_ENABLED.
+//   their choice (free). A plan that doesn't name the subject still matches
+//   when it puts a subject word and a choice together ("sessions in Postgres").
+//   A Haiku judgement can come later behind LLM_ENABLED.
 // - getBlastRadius (and checkConflicts' atRisk) read the Teamwork Graph as the
 //   viewer (T19); free, but only works in a user's request.
 // - draftPageUpdate posts the draft as a page comment, as the person asking,
@@ -64,6 +66,39 @@ export function choiceWords(choice: string): string[] {
 }
 
 const follows = (text: string, d: Decision) => choiceWords(d.choice).some((w) => mentions(text, w));
+
+/** Words too common to say what a plan is about, as a subject or as a choice. */
+const COMMON = new Set([
+  'account', 'activity', 'amount', 'api', 'app', 'application', 'backend', 'cache', 'change', 'code', 'customer', 'daily',
+  'data', 'database', 'default', 'engine', 'file', 'format', 'framework', 'frontend', 'hour', 'internal', 'keep', 'library',
+  'limit', 'main', 'minute', 'month', 'number', 'order', 'own', 'page', 'policy', 'process', 'product', 'provider', 'public',
+  'request', 'server', 'service', 'shared', 'site', 'storage', 'store', 'support', 'system', 'table', 'team', 'time', 'tool',
+  'type', 'user', 'version', 'week', 'year',
+]);
+const singular = (w: string) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+const telling = (w: string) => w.length >= 3 && !COMMON.has(singular(w));
+const mentionsWord = (text: string, w: string) => mentions(text, singular(w)) || mentions(text, `${singular(w)}s`);
+
+/** Subject words a plan can be recognised by: "session", not "user" or "storage". */
+export function subjectWords(s: Subject): string[] {
+  return [...new Set([s.canonicalName, ...s.aliases].flatMap(contentWords).map(singular).filter(telling))];
+}
+
+/**
+ * For a plan that never names the subject: one sentence, or two in a row, has
+ * to hold both a subject word and the choice. Either alone proves nothing.
+ */
+function followsNearby(sentences: string[], words: string[], d: Decision): string | undefined {
+  const choice = choiceWords(d.choice).filter((w) => telling(w) && !words.includes(singular(w)));
+  const has = (text: string, list: string[]) => list.some((w) => mentionsWord(text, w));
+  return sentences.find((s, i) => {
+    const around = [sentences[i - 1], s, sentences[i + 1]].filter(Boolean).join(' ');
+    return has(s, choice) && has(around, words);
+  });
+}
+
+/** Subjects looked up per plan without being named in it. */
+const MAX_UNNAMED = 15;
 
 /**
  * The action layer. Surfaces create it once per module, and Forge reuses warm
@@ -190,18 +225,30 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         const s = await findSubject(h);
         if (s) matched.set(s.id, s);
       }
+      const unnamed: Subject[] = [];
       for (const s of await repo.listSubjects(500)) {
         if ([s.canonicalName, ...s.aliases].some((a) => mentions(text, a))) matched.set(s.id, s);
+        else if (!matched.has(s.id) && subjectWords(s).some((w) => mentionsWord(text, w))) unnamed.push(s);
       }
+      const isUnnamed = new Set(unnamed.slice(0, MAX_UNNAMED).map((s) => s.id));
+      for (const s of unnamed) if (isUnnamed.has(s.id)) matched.set(s.id, s);
 
       const findings = [];
       for (const subject of matched.values()) {
         const { decisions } = await timeline(subject.id);
         const current = decisions.filter(isCurrent).sort(newestFirst);
-        const followsCurrent = current.some((d) => follows(text, d));
-        const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && follows(text, d));
+        const words = subjectWords(subject);
+        const plannedIn = (d: Decision) =>
+          isUnnamed.has(subject.id)
+            ? followsNearby(sentences, words, d)
+            : follows(text, d)
+              ? (sentences.find((s) => follows(s, d)) ?? plan)
+              : undefined;
+        const followsCurrent = current.some((d) => plannedIn(d));
+        const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && plannedIn(d));
+        if (isUnnamed.has(subject.id) && !followsCurrent && !stale) continue;
         const excerpt =
-          (stale && sentences.find((s) => follows(s, stale))) ??
+          (stale && plannedIn(stale)) ??
           sentences.find((s) => [subject.canonicalName, ...subject.aliases].some((a) => mentions(s, a))) ??
           plan;
         const base = {

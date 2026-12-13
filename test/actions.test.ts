@@ -89,6 +89,44 @@ describe('real action layer', () => {
     expect(ok.findings[0]?.verdict).toBe('agrees');
   });
 
+  it('checkConflicts finds the conflict when the plan never names the subject', async () => {
+    const { actions } = await ledger();
+    const verdicts = async (plan: string) => (await actions.checkConflicts({ plan })).findings.map((f) => f.verdict);
+    const plan = "We'll keep user sessions in Postgres, add an index to the session table, and run a nightly cleanup job.";
+    const out = await actions.checkConflicts({ plan });
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0]).toMatchObject({ verdict: 'conflicts', planExcerpt: plan, supersededMatch: { choice: 'Postgres' } });
+    expect(await verdicts('Sign-in needs sessions.\nWe will use Postgres.')).toEqual(['conflicts']);
+    expect(await verdicts('Move user sessions from Postgres to Redis.')).toEqual(['agrees']);
+  });
+
+  it('checkConflicts stays quiet when a plan only shares a word with a decision', async () => {
+    const { repo, actions } = await ledger();
+    const s = await repo.createSubject('user session storage');
+    const d = await repo.insertDecision({
+      subjectId: s.id,
+      choice: 'main MySQL database (sessions table)',
+      rationale: 'r',
+      quote: 'q',
+      ownerAri: null,
+      ownerName: 'Asha Rao',
+      confidence: 0.9,
+      status: 'confirmed',
+      validFrom: '2026-09-14T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+    });
+    await repo.closeValidity(d.id, '2026-10-01T00:00:00.000Z');
+    for (const plan of [
+      'Add a dark mode toggle to the account settings page.',
+      'Store the invoice archive in Postgres.',
+      'Show how long each session lasted on the user profile.',
+      'Add a table of users to the main database page.',
+      'Limit the public list to 20 items.',
+    ]) {
+      expect((await actions.checkConflicts({ plan })).findings, plan).toEqual([]);
+    }
+  });
+
   it('listSubjects and listReviewQueue match the contract', async () => {
     const { actions, ids } = await ledger();
     const subjects = await actions.listSubjects({});
