@@ -411,6 +411,18 @@ export class LedgerRepo {
     return affected > 0;
   }
 
+  /** Sets or clears valid_to (used to undo a review; normal flow uses closeValidity). */
+  async setValidTo(decisionId: string, validTo: string | null): Promise<void> {
+    await this.db.execute('UPDATE decisions SET valid_to = ? WHERE id = ?', [
+      validTo === null ? null : toMs(validTo),
+      decisionId,
+    ]);
+  }
+
+  async deleteEdge(edgeId: string): Promise<void> {
+    await this.db.execute('DELETE FROM decision_edges WHERE id = ?', [edgeId]);
+  }
+
   async setStatus(decisionId: string, status: DecisionStatus): Promise<boolean> {
     const affected = await this.db.execute('UPDATE decisions SET status = ? WHERE id = ?', [
       status,

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { exportChunks, parseAdminAction, runAdminTick, type AdminDeps } from '../src/ledger/admin';
 import { LedgerRepo } from '../src/ledger/repo';
+import { memoryReviewLog } from '../src/actions/review-log';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
 
 const PAGE = 'ari:cloud:confluence:c1:page/1';
@@ -37,6 +38,7 @@ function deps(
     setLastNonce: async (n) => void (last = n),
     clearBackfill: vi.fn(async () => {}),
     clearConsolidateMarker: vi.fn(async () => {}),
+    reviewLog: memoryReviewLog(),
     log: (l) => void lines.push(l),
     lines,
   };
@@ -108,6 +110,14 @@ describe('ledger admin', () => {
     ]);
     expect(await repo.jobState(`pair:${old.id}:${newer.id}`, 0)).toBeNull();
     expect(await repo.jobState(PAGE, 1)).toBe('done');
+  });
+
+  it('reopen runs the review undo and logs how many it undid', async () => {
+    const repo = await seeded();
+    const d = deps(repo, 'reopen:after-video');
+    expect(await runAdminTick(d)).toBe('reopen');
+    expect(d.lines).toEqual(['LEDGER-REOPEN after-video undid 0 review(s)']);
+    expect(await runAdminTick(d)).toBe('already done');
   });
 
   it('treats the same nonce with a different action as a new request', async () => {

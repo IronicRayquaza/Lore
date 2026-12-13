@@ -10,9 +10,12 @@
 //            scripts/fetch-ledger.mjs reassembles from `forge logs`;
 //   reset    empties the ledger and the backfill cursors (full re-run);
 //   relabel  undoes supersession labels and lets consolidation run again,
-//            keeping the extracted decisions (re-run without re-extracting).
+//            keeping the extracted decisions (re-run without re-extracting);
+//   reopen   undoes every owner review (free, no LLM): e.g. puts a settled
+//            contradiction back to Contested so judges can review it.
 import { kvs } from '@forge/kvs';
 import { GO_LIVE_CONFIDENCE } from '../ingest/pipeline';
+import { kvsReviewLog, undoReviews, type ReviewLog } from '../actions/review-log';
 import { CONSOLIDATE_MARKER_KEY } from '../resolve/consolidate';
 import { LedgerRepo } from './repo';
 
@@ -20,10 +23,10 @@ const LAST_NONCE_KEY = 'admin:last-nonce';
 const BACKFILL_STATE_KEY = 'backfill:state';
 const CHUNK_CHARS = 3000;
 
-export type AdminAction = { kind: 'export' | 'reset' | 'relabel'; nonce: string };
+export type AdminAction = { kind: 'export' | 'reset' | 'relabel' | 'reopen'; nonce: string };
 
 export function parseAdminAction(value: string | undefined): AdminAction | null {
-  const m = /^(export|reset|relabel):([A-Za-z0-9-]{4,64})$/.exec((value ?? '').trim());
+  const m = /^(export|reset|relabel|reopen):([A-Za-z0-9-]{4,64})$/.exec((value ?? '').trim());
   return m ? { kind: m[1] as AdminAction['kind'], nonce: m[2] } : null;
 }
 
@@ -43,6 +46,7 @@ export interface AdminDeps {
   clearBackfill: () => Promise<void>;
   /** Lets the next consolidation run even though no subject is new. */
   clearConsolidateMarker: () => Promise<void>;
+  reviewLog: ReviewLog;
   log: (line: string) => void;
 }
 
@@ -60,6 +64,11 @@ export async function runAdminTick(deps: AdminDeps): Promise<string> {
     await deps.clearBackfill();
     deps.log(`LEDGER-RESET ${action.nonce} done`);
     return 'reset';
+  }
+  if (action.kind === 'reopen') {
+    const { undone } = await undoReviews(deps.repo, deps.reviewLog);
+    deps.log(`LEDGER-REOPEN ${action.nonce} undid ${undone} review(s)`);
+    return 'reopen';
   }
   if (action.kind === 'relabel') {
     await deps.repo.resetLabels(GO_LIVE_CONFIDENCE);
@@ -80,6 +89,7 @@ export async function onAdminTick(): Promise<void> {
     setLastNonce: (nonce) => kvs.set(LAST_NONCE_KEY, nonce),
     clearBackfill: () => kvs.delete(BACKFILL_STATE_KEY),
     clearConsolidateMarker: () => kvs.delete(CONSOLIDATE_MARKER_KEY),
+    reviewLog: kvsReviewLog,
     log: (line) => console.log(line),
   });
   if (result !== 'idle' && result !== 'already done') console.log('admin:', result);

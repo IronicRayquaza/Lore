@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ACTION_SCHEMAS } from '../packages/schema';
 import { choiceWords, createLedgerActions } from '../src/actions';
 import { draftToStorage } from '../src/actions/confluence';
+import { memoryReviewLog, undoReviews } from '../src/actions/review-log';
 import { allowAll, type CanView } from '../src/actions/visibility';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
@@ -180,6 +181,40 @@ describe('real action layer', () => {
     const contested = Object.fromEntries(subjects.subjects.map((s) => [s.subject.canonicalName, s.contested]));
     expect(contested).toEqual({ 'public API rate limit': true, 'session storage': false });
     expect((await actions.listSubjects({ query: 'rate' })).subjects.map((s) => s.subject.canonicalName)).toEqual(['public API rate limit']);
+  });
+
+  it('reopen undoes reviews exactly, putting a settled contradiction back to Contested', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => [], reviewLog });
+    const before = await actions.getCurrentDecision({ subject: 'rate limit' });
+    expect(before.contested).toBe(true);
+
+    await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' });
+    expect((await actions.getCurrentDecision({ subject: 'rate limit' })).contested).toBe(false);
+    expect(reviewLog.entries).toHaveLength(1);
+    expect(reviewLog.entries[0].edgesAdded).toHaveLength(1);
+
+    expect(await undoReviews(repo, reviewLog)).toEqual({ undone: 1 });
+    const after = await actions.getCurrentDecision({ subject: 'rate limit' });
+    expect(after.contested).toBe(true);
+    expect(after.current.map((d) => [d.choice, d.status, d.validTo])).toEqual(
+      before.current.map((d) => [d.choice, d.status, d.validTo]),
+    );
+    expect((await actions.listReviewQueue({})).items.map((i) => i.reason)).toEqual(['contradiction']);
+    expect(reviewLog.entries).toEqual([]);
+  });
+
+  it('reopen also undoes a reject and a confirm that closed an older decision', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => [], reviewLog });
+    await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'reject' });
+    await actions.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' });
+    await undoReviews(repo, reviewLog);
+    const statuses = Object.fromEntries((await repo.exportAll()).decisions.map((d) => [d.choice, [d.status, d.validTo]]));
+    expect(statuses['600 requests per minute']).toEqual(['proposed', null]);
+    expect(statuses['100 requests per minute']).toEqual(['confirmed', null]);
   });
 
   describe('viewer permissions', () => {

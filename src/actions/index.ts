@@ -27,6 +27,7 @@ import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
+import { kvsReviewLog, type DecisionSnapshot, type ReviewLog } from './review-log';
 import { canSee, createUserCanView, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
@@ -35,6 +36,8 @@ export interface LedgerActionDeps {
   canView?: CanView;
   /** What a superseded decision puts at risk (T19). */
   blast?: (decision: Decision) => Promise<AtRiskItem[]>;
+  /** Where reviews record what they changed, so they can be undone. */
+  reviewLog?: ReviewLog;
 }
 
 type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
@@ -87,6 +90,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
   const postPageComment = deps.postPageComment ?? postPageCommentAsUser;
   const canView = deps.canView ?? createUserCanView();
   const blast = deps.blast ?? ((d: Decision) => blastRadius(d));
+  const reviewLog = deps.reviewLog ?? kvsReviewLog;
 
   // Visibility-aware reads: nothing from a page or issue the viewer can't open.
   const currentOn = async (subjectId: string) => visibleOnly(canView, await repo.current(subjectId));
@@ -343,22 +347,34 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       const { decisionId, verdict } = ACTION_SCHEMAS.reviewDecision.input.parse(input);
       const decision = await getDecision(decisionId);
       const rival = await rivalOf(decision);
-      await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
-      if (verdict === 'confirm') {
-        // An unsure SUPERSEDES sent this decision to review without closing the
-        // older one; the owner's confirmation completes it.
-        for (const e of await repo.edgesTouching([decision.id])) {
-          if (e.type === 'SUPERSEDES' && e.fromId === decision.id) await repo.closeValidity(e.toId, decision.validFrom);
-        }
+      const closes =
+        verdict === 'confirm'
+          ? (await repo.edgesTouching([decision.id])).filter((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id)
+          : [];
+
+      // Snapshot everything this review may change, for the undo log.
+      const touched = [decision.id, ...(rival ? [rival.id] : []), ...closes.map((e) => e.toId)];
+      const before: DecisionSnapshot[] = [];
+      for (const id of new Set(touched)) {
+        const d = await repo.getDecision(id);
+        if (d) before.push({ id: d.id, status: d.status, validTo: d.validTo });
       }
+      const edgesAdded: string[] = [];
+
+      await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
+      // An unsure SUPERSEDES sent this decision to review without closing the
+      // older one; the owner's confirmation completes it.
+      for (const e of closes) await repo.closeValidity(e.toId, decision.validFrom);
       if (verdict === 'confirm' && rival) {
         if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
           await repo.closeValidity(rival.id, decision.validFrom);
-          await repo.addEdge({ fromId: decision.id, toId: rival.id, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1 });
+          const edge = await repo.addEdge({ fromId: decision.id, toId: rival.id, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1 });
+          edgesAdded.push(edge.id);
         } else {
           await repo.setStatus(rival.id, 'rejected');
         }
       }
+      await reviewLog.append({ at: Date.now(), decisionId: decision.id, verdict, before, edgesAdded });
       return output('reviewDecision', { decision: await getDecision(decision.id) });
     },
   };
