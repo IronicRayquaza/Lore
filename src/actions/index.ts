@@ -5,7 +5,9 @@
 //
 // No LLM calls here, so none of these actions costs anything:
 // - checkConflicts matches subjects by alias and decisions by the words of
-//   their choice (free). A Haiku judgement can come later behind LLM_ENABLED.
+//   their choice (free). A plan that doesn't name the subject still matches
+//   when it puts a subject word and a choice together ("sessions in Postgres").
+//   A Haiku judgement can come later behind LLM_ENABLED.
 // - getBlastRadius (and checkConflicts' atRisk) read the Teamwork Graph as the
 //   viewer (T19); free, but only works in a user's request.
 // - draftPageUpdate posts the draft as a page comment, as the person asking,
@@ -64,6 +66,66 @@ export function choiceWords(choice: string): string[] {
 }
 
 const follows = (text: string, d: Decision) => choiceWords(d.choice).some((w) => mentions(text, w));
+
+/** Words too common to say what a plan is about, as a subject or as a choice. */
+const COMMON = new Set([
+  'account', 'activity', 'amount', 'api', 'app', 'application', 'backend', 'cache', 'change', 'code', 'customer', 'daily',
+  'data', 'database', 'default', 'engine', 'file', 'format', 'framework', 'frontend', 'hour', 'internal', 'keep', 'library',
+  'limit', 'main', 'minute', 'month', 'number', 'order', 'own', 'page', 'policy', 'process', 'product', 'provider', 'public',
+  'request', 'server', 'service', 'shared', 'site', 'storage', 'store', 'support', 'system', 'table', 'team', 'time', 'tool',
+  'type', 'user', 'version', 'week', 'year',
+]);
+/** "policies" -> "policy", "indexes" -> "index", "sessions" -> "session"; "class" stays. */
+export function singular(w: string): string {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.length > 4 && (w.endsWith('sses') || w.endsWith('xes'))) return w.slice(0, -2);
+  return w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+}
+/** The plural a plan would write: "policy" -> "policies", "index" -> "indexes". */
+function plural(w: string): string {
+  if (/[^aeiou]y$/.test(w)) return `${w.slice(0, -1)}ies`;
+  return w.endsWith('ss') || w.endsWith('x') ? `${w}es` : `${w}s`;
+}
+/**
+ * Every spelling of a word a plan might use. "-ies" could come from "-y"
+ * ("policies") or "-ie" ("cookies"), so both are kept.
+ */
+export function wordForms(w: string): string[] {
+  const one = singular(w);
+  const forms = new Set([w, one, plural(one), `${one}s`]);
+  if (one !== w && w.endsWith('ies')) forms.add(w.slice(0, -1));
+  return [...forms];
+}
+const telling = (w: string) => w.length >= 3 && !wordForms(w).some((f) => COMMON.has(f));
+const mentionsWord = (text: string, w: string) => wordForms(w).some((f) => mentions(text, f));
+
+/** Subject words a plan can be recognised by: "session", not "user" or "storage". */
+export function subjectWords(s: Subject): string[] {
+  // Raw words, not contentWords' output: it trims "policies" to "policie".
+  const words = [s.canonicalName, ...s.aliases]
+    .flatMap((name) => normalizeAlias(name).split(/[^a-z0-9]+/))
+    .filter((w) => contentWords(w).length > 0 && telling(w));
+  const byKey = new Map<string, string>();
+  for (const w of words) if (!byKey.has(singular(w))) byKey.set(singular(w), w);
+  return [...byKey.values()];
+}
+
+/**
+ * For a plan that never names the subject: one sentence, or two in a row, has
+ * to hold both a subject word and the choice. Either alone proves nothing.
+ */
+function followsNearby(sentences: string[], words: string[], d: Decision): string | undefined {
+  const keys = new Set(words.map(singular));
+  const choice = choiceWords(d.choice).filter((w) => telling(w) && !keys.has(singular(w)));
+  const has = (text: string, list: string[]) => list.some((w) => mentionsWord(text, w));
+  return sentences.find((s, i) => {
+    const around = [sentences[i - 1], s, sentences[i + 1]].filter(Boolean).join(' ');
+    return has(s, choice) && has(around, words);
+  });
+}
+
+/** Subjects looked up per plan without being named in it. */
+const MAX_UNNAMED = 15;
 
 /**
  * The action layer. Surfaces create it once per module, and Forge reuses warm
@@ -190,18 +252,34 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         const s = await findSubject(h);
         if (s) matched.set(s.id, s);
       }
+      const unnamed: Subject[] = [];
       for (const s of await repo.listSubjects(500)) {
         if ([s.canonicalName, ...s.aliases].some((a) => mentions(text, a))) matched.set(s.id, s);
+        else if (!matched.has(s.id) && subjectWords(s).some((w) => mentionsWord(text, w))) unnamed.push(s);
       }
+      // Look up the subjects sharing the most words with the plan first, so a
+      // word that many subjects share can't push the right one past the cap.
+      const shared = new Map(unnamed.map((s) => [s.id, subjectWords(s).filter((w) => mentionsWord(text, w)).length]));
+      unnamed.sort((a, b) => shared.get(b.id)! - shared.get(a.id)!);
+      const isUnnamed = new Set(unnamed.slice(0, MAX_UNNAMED).map((s) => s.id));
+      for (const s of unnamed) if (isUnnamed.has(s.id)) matched.set(s.id, s);
 
       const findings = [];
       for (const subject of matched.values()) {
         const { decisions } = await timeline(subject.id);
         const current = decisions.filter(isCurrent).sort(newestFirst);
-        const followsCurrent = current.some((d) => follows(text, d));
-        const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && follows(text, d));
+        const words = subjectWords(subject);
+        const plannedIn = (d: Decision) =>
+          isUnnamed.has(subject.id)
+            ? followsNearby(sentences, words, d)
+            : follows(text, d)
+              ? (sentences.find((s) => follows(s, d)) ?? plan)
+              : undefined;
+        const followsCurrent = current.some((d) => plannedIn(d));
+        const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && plannedIn(d));
+        if (isUnnamed.has(subject.id) && !followsCurrent && !stale) continue;
         const excerpt =
-          (stale && sentences.find((s) => follows(s, stale))) ??
+          (stale && plannedIn(stale)) ??
           sentences.find((s) => [subject.canonicalName, ...subject.aliases].some((a) => mentions(s, a))) ??
           plan;
         const base = {

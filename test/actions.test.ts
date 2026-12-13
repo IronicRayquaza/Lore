@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ACTION_SCHEMAS } from '../packages/schema';
-import { choiceWords, createLedgerActions } from '../src/actions';
+import { choiceWords, createLedgerActions, singular, subjectWords, wordForms } from '../src/actions';
 import { draftToStorage } from '../src/actions/confluence';
 import { memoryReviewLog, undoReviews } from '../src/actions/review-log';
 import { allowAll, type CanView } from '../src/actions/visibility';
@@ -87,6 +87,82 @@ describe('real action layer', () => {
     expect(out.findings[0].explanation).toContain('superseded by "Redis"');
     const ok = await actions.checkConflicts({ plan: 'Session storage goes in Redis.' });
     expect(ok.findings[0]?.verdict).toBe('agrees');
+  });
+
+  it('checkConflicts finds the conflict when the plan never names the subject', async () => {
+    const { actions } = await ledger();
+    const verdicts = async (plan: string) => (await actions.checkConflicts({ plan })).findings.map((f) => f.verdict);
+    const plan = "We'll keep user sessions in Postgres, add an index to the session table, and run a nightly cleanup job.";
+    const out = await actions.checkConflicts({ plan });
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0]).toMatchObject({ verdict: 'conflicts', planExcerpt: plan, supersededMatch: { choice: 'Postgres' } });
+    expect(await verdicts('Sign-in needs sessions.\nWe will use Postgres.')).toEqual(['conflicts']);
+    expect(await verdicts('Move user sessions from Postgres to Redis.')).toEqual(['agrees']);
+  });
+
+  it('checkConflicts stays quiet when a plan only shares a word with a decision', async () => {
+    const { repo, actions } = await ledger();
+    const s = await repo.createSubject('user session storage');
+    const d = await repo.insertDecision({
+      subjectId: s.id,
+      choice: 'main MySQL database (sessions table)',
+      rationale: 'r',
+      quote: 'q',
+      ownerAri: null,
+      ownerName: 'Asha Rao',
+      confidence: 0.9,
+      status: 'confirmed',
+      validFrom: '2026-09-14T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+    });
+    await repo.closeValidity(d.id, '2026-10-01T00:00:00.000Z');
+    for (const plan of [
+      'Add a dark mode toggle to the account settings page.',
+      'Store the invoice archive in Postgres.',
+      'Show how long each session lasted on the user profile.',
+      'Add a table of users to the main database page.',
+      'Limit the public list to 20 items.',
+    ]) {
+      expect((await actions.checkConflicts({ plan })).findings, plan).toEqual([]);
+    }
+  });
+
+  it('checkConflicts looks up the subjects sharing the most plan words first', async () => {
+    const { repo, actions } = await ledger();
+    // 16 subjects that share only "migration" with the plan, all sorted before the real one.
+    for (const letter of 'abcdefghijklmnop') await repo.createSubject(`migration ${letter}`);
+    const payments = await repo.createSubject('payment provider migration');
+    const add = (choice: string, date: string) =>
+      repo.insertDecision({
+        subjectId: payments.id,
+        choice,
+        rationale: 'r',
+        quote: 'q',
+        ownerAri: null,
+        ownerName: 'Dana Weiss',
+        confidence: 0.9,
+        status: 'confirmed',
+        validFrom: `${date}T00:00:00.000Z`,
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+      });
+    const stripe = await add('Stripe', '2026-09-18');
+    const adyen = await add('Adyen', '2026-11-09');
+    await repo.closeValidity(stripe.id, adyen.validFrom);
+    const out = await actions.checkConflicts({ plan: "Migration plan: we'll take card payments through Stripe." });
+    expect(out.findings).toEqual([expect.objectContaining({ verdict: 'conflicts', supersededMatch: expect.objectContaining({ choice: 'Stripe' }) })]);
+  });
+
+  it('subject words handle -ies and -es plurals', () => {
+    expect(singular('policies')).toBe('policy');
+    expect(singular('indexes')).toBe('index');
+    expect(singular('classes')).toBe('class');
+    expect(singular('sessions')).toBe('session');
+    expect(wordForms('policy')).toContain('policies');
+    expect(wordForms('cookies')).toEqual(expect.arrayContaining(['cookie', 'cookies']));
+    const subject = (canonicalName: string) => ({ canonicalName, aliases: [] }) as unknown as Parameters<typeof subjectWords>[0];
+    // "policy" is too common to say what a plan is about, in either spelling.
+    expect(subjectWords(subject('data retention policies'))).toEqual(['retention']);
+    expect(subjectWords(subject('session cookies'))).toEqual(['session', 'cookies']);
   });
 
   it('listSubjects and listReviewQueue match the contract', async () => {

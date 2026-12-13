@@ -361,6 +361,23 @@ export class LedgerRepo {
     );
   }
 
+  /** Whether any Jira citation links to this origin. */
+  async hasJiraLinksFrom(origin: string): Promise<boolean> {
+    const rows = await this.db.select<{ id: string }>(
+      "SELECT id FROM sources WHERE kind = 'jira-comment' AND url LIKE ? LIMIT 1",
+      [`${origin}/browse/%`],
+    );
+    return rows.length > 0;
+  }
+
+  /** Moves Jira citation links from one origin to another, keeping the rest of the link. */
+  async moveJiraLinks(from: string, to: string): Promise<void> {
+    await this.db.execute(
+      "UPDATE sources SET url = REPLACE(url, ?, ?) WHERE kind = 'jira-comment' AND url LIKE ?",
+      [`${from}/browse/`, `${to}/browse/`, `${from}/browse/%`],
+    );
+  }
+
   async getDecision(id: string): Promise<Decision | null> {
     const [decision] = await this.getDecisions([id]);
     return decision ?? null;

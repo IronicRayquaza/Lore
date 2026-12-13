@@ -13,6 +13,7 @@ import { backfillTick, configFromEnv } from './backfill';
 import { jobFromEvent, type IngestJob } from './events';
 import { fetchSource } from './fetch';
 import { processJob } from './pipeline';
+import { GATEWAY_ORIGIN, jiraSiteUrl } from './site';
 
 export type { IngestJob } from './events';
 
@@ -55,6 +56,7 @@ export async function onBackfill(_event?: Obj, context?: Obj): Promise<void> {
   // Tables must exist before any job uses them (e.g. llm_budget for the cap);
   // already-applied migrations are skipped, so this is cheap.
   await runMigrations();
+  await repairJiraLinks();
   const jobs = await backfillTick(cloudId, configFromEnv());
 
   // Retries and the sweep can call the LLM, so they only run while it is on.
@@ -70,6 +72,25 @@ export async function onBackfill(_event?: Obj, context?: Obj): Promise<void> {
   }
   await enqueue(jobs);
   console.log('ingest: backfill tick enqueued', jobs.length);
+}
+
+/**
+ * Points Jira links saved with the API's address at the site instead. Free (no
+ * LLM), and once they are right it costs one query per tick. Never stops the tick.
+ */
+export async function repairJiraLinks(
+  repo: Pick<LedgerRepo, 'hasJiraLinksFrom' | 'moveJiraLinks'> = new LedgerRepo(),
+  siteUrl: () => Promise<string | null> = jiraSiteUrl,
+): Promise<void> {
+  try {
+    if (!(await repo.hasJiraLinksFrom(GATEWAY_ORIGIN))) return;
+    const site = await siteUrl();
+    if (!site) return;
+    await repo.moveJiraLinks(GATEWAY_ORIGIN, site);
+    console.log('ingest: Jira links now point to', site);
+  } catch (error) {
+    console.warn('ingest: could not repair Jira links', error);
+  }
 }
 
 /** Queue consumer: one IngestJob per event. */
