@@ -4,10 +4,10 @@
 }
 body {
   margin: 0;
-  background: var(--ds-surface, #fff);
+  background: var(--ds-surface, transparent);
   color: var(--ds-text, #292a2e);
 }
-#root { padding: 8px 24px 32px; }
+#root { padding: 8px 24px 32px; background: var(--ds-surface, #fff); }
 h1, h2, h3, p, ul, ol, blockquote { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h1 { font: var(--ds-font-heading-large, 653 24px/28px var(--sans)); }

@@ -4,12 +4,22 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { view } from '@forge/bridge';
 import { App } from './app';
+import { themeReady } from './theme-ready';
 
-// Light or dark, to match Confluence. The page still works without it.
-await view.theme.enable().catch((error: unknown) => console.error('theme failed', error));
-
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!;
+// Hidden, not unmounted: the data loads while the colours do.
+root.hidden = true;
+createRoot(root).render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,
 );
+
+// Light or dark, to match Confluence. The page still works without it.
+view.theme
+  .enable()
+  .then(() => themeReady())
+  .catch((error: unknown) => console.error('theme failed', error))
+  .finally(() => {
+    root.hidden = false;
+  });
