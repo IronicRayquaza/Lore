@@ -146,6 +146,42 @@ describe('real action layer', () => {
     expect((await repo.current(ids.sessions.id)).map((d) => d.choice)).toEqual(['Memcached']);
   });
 
+  it('listSubjects reads the ledger in a few queries, however many subjects there are', async () => {
+    const db = createSqliteExecutor();
+    let queries = 0;
+    const counted = {
+      select: (q: string, p?: (string | number | null)[]) => (queries++, db.select(q, p)),
+      execute: (q: string, p?: (string | number | null)[]) => db.execute(q, p),
+    } as typeof db;
+    const repo = new LedgerRepo({ db: counted });
+    for (let i = 0; i < 12; i++) {
+      const s = await repo.createSubject(`topic ${i}`);
+      await repo.insertDecision({
+        subjectId: s.id,
+        choice: `choice ${i}`,
+        rationale: '',
+        quote: 'q',
+        ownerAri: null,
+        confidence: 0.9,
+        status: 'confirmed',
+        validFrom: '2026-10-01T00:00:00.000Z',
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/p/1', title: 'p' },
+      });
+    }
+    queries = 0;
+    const out = await createLedgerActions(repo, { canView: allowAll, blast: async () => [] }).listSubjects({});
+    expect(out.subjects).toHaveLength(12);
+    expect(queries).toBeLessThanOrEqual(6);
+  });
+
+  it('listSubjects still flags contested subjects', async () => {
+    const { actions } = await ledger();
+    const subjects = await actions.listSubjects({});
+    const contested = Object.fromEntries(subjects.subjects.map((s) => [s.subject.canonicalName, s.contested]));
+    expect(contested).toEqual({ 'public API rate limit': true, 'session storage': false });
+    expect((await actions.listSubjects({ query: 'rate' })).subjects.map((s) => s.subject.canonicalName)).toEqual(['public API rate limit']);
+  });
+
   describe('viewer permissions', () => {
     // This viewer can open the Confluence page but not the Jira issue.
     const pageOnly: CanView = async (ari) => ari.startsWith('ari:cloud:confluence');

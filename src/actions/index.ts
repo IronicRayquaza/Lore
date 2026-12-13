@@ -256,27 +256,48 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
 
     async getDecisionsForContent(input) {
       const { ari } = ACTION_SCHEMAS.getDecisionsForContent.input.parse(input);
-      const items = [];
-      for (const decision of await decisionsForContent(ari)) {
-        const state = await stateOf(decision);
-        items.push({
-          subject: await subjectOf(decision),
-          decision,
-          state,
-          supersededBy: state === 'superseded' ? await supersededBy(decision.id) : null,
-        });
-      }
+      const items = await Promise.all(
+        (await decisionsForContent(ari)).map(async (decision) => {
+          const state = await stateOf(decision);
+          return {
+            subject: await subjectOf(decision),
+            decision,
+            state,
+            supersededBy: state === 'superseded' ? await supersededBy(decision.id) : null,
+          };
+        }),
+      );
       return output('getDecisionsForContent', { items });
     },
 
+    // Bulk: the whole ledger in a few queries, permission checks in parallel,
+    // grouping and contradictions in memory (was several queries per subject,
+    // one after another: over 10 s for the Decision Map on 18 subjects).
     async listSubjects(input) {
       const { query, limit } = ACTION_SCHEMAS.listSubjects.input.parse(input);
       const wanted = normalizeAlias(query ?? '');
-      const all = wanted ? await repo.searchSubjects(wanted, 200) : await repo.listSubjects(500);
+      const ledger = await repo.exportAll();
+      const matching = wanted
+        ? new Set((await repo.searchSubjects(wanted, 200)).map((s) => s.id))
+        : null;
+      const visible = await visibleOnly(canView, ledger.decisions);
+      const visibleIds = new Set(visible.map((d) => d.id));
+      const edges = ledger.edges.filter((e) => visibleIds.has(e.fromId) && visibleIds.has(e.toId));
+      const byId = new Map(visible.map((d) => [d.id, d]));
+      const rivalled = new Set<string>();
+      for (const e of edges) {
+        if (e.type !== 'CONTRADICTS') continue;
+        const a = byId.get(e.fromId);
+        const b = byId.get(e.toId);
+        if (a && b && isCurrent(a) && isCurrent(b)) rivalled.add(a.id).add(b.id);
+      }
+
       const subjects = [];
-      for (const subject of all) {
-        const { decisions, edges } = await timeline(subject.id);
+      for (const subject of ledger.subjects) {
+        if (matching && !matching.has(subject.id)) continue;
+        const decisions = visible.filter((d) => d.subjectId === subject.id);
         if (decisions.length === 0) continue; // nothing this viewer may see
+        const ids = new Set(decisions.map((d) => d.id));
         const current = decisions.filter(isCurrent).sort(newestFirst);
         subjects.push({
           subject,
@@ -285,9 +306,9 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           lastChangedAt: latest([
             subject.createdAt,
             ...decisions.flatMap((d) => [d.createdAt, d.validTo ?? d.createdAt]),
-            ...edges.map((e) => e.at),
+            ...edges.filter((e) => ids.has(e.fromId)).map((e) => e.at),
           ]),
-          contested: await isContested(current),
+          contested: current.some((d) => rivalled.has(d.id)),
         });
       }
       subjects.sort((a, b) => Date.parse(b.lastChangedAt) - Date.parse(a.lastChangedAt));
