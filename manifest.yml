@@ -268,6 +268,14 @@ permissions:
     - read:space:confluence
     - read:comment:confluence
     - write:comment:confluence
+    # S06 demo loader (src/ui/demo.ts): "Load demo content" on an empty Decision
+    # Map creates the Lumen Market project and space as the person who pressed it.
+    # The app never uses these on its own.
+    - read:project:jira
+    - write:project:jira
+    - write:jira-work
+    - write:confluence-space
+    - write:page:confluence
     # Forge KVS (config, cursors, Teamwork Graph cache)
     - storage:app
     # Teamwork Graph (Preview): one scope per object a query touches,
