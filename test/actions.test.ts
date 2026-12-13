@@ -41,7 +41,7 @@ async function ledger() {
   const r600 = await add(rate.id, '600 requests per minute', '2026-12-01', { status: 'proposed' });
   await repo.addEdge({ fromId: r600.id, toId: r100.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.85 });
 
-  return { repo, actions: createLedgerActions(repo, { canView: allowAll }), ids: { postgres, redis, r100, r600, sessions, rate } };
+  return { repo, actions: createLedgerActions(repo, { canView: allowAll, blast: async () => [] }), ids: { postgres, redis, r100, r600, sessions, rate } };
 }
 
 describe('real action layer', () => {
@@ -106,7 +106,7 @@ describe('real action layer', () => {
   it('drafts a page update and posts it only when asked', async () => {
     const { repo, ids } = await ledger();
     const postPageComment = vi.fn(async () => ({ url: 'https://x/wiki/spaces/E/pages/1?focusedCommentId=9' }));
-    const actions = createLedgerActions(repo, { postPageComment, canView: allowAll });
+    const actions = createLedgerActions(repo, { postPageComment, canView: allowAll, blast: async () => [] });
 
     const draftOnly = await actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: PAGE, post: false });
     expect(draftOnly).toMatchObject({ posted: false, commentUrl: null });
@@ -152,7 +152,7 @@ describe('real action layer', () => {
 
     it('hides decisions from sources the viewer cannot open, everywhere', async () => {
       const { repo, ids } = await ledger();
-      const actions = createLedgerActions(repo, { canView: pageOnly });
+      const actions = createLedgerActions(repo, { canView: pageOnly, blast: async () => [] });
 
       expect((await actions.getCurrentDecision({ subject: 'session storage' })).current).toEqual([]);
       const history = await actions.getDecisionHistory({ subject: 'session storage' });
@@ -168,7 +168,7 @@ describe('real action layer', () => {
     it('leaves out subjects with nothing visible', async () => {
       const { repo } = await ledger();
       const nothing: CanView = async () => false;
-      expect((await createLedgerActions(repo, { canView: nothing }).listSubjects({})).subjects).toEqual([]);
+      expect((await createLedgerActions(repo, { canView: nothing, blast: async () => [] }).listSubjects({})).subjects).toEqual([]);
     });
   });
 

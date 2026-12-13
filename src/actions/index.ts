@@ -6,7 +6,8 @@
 // No LLM calls here, so none of these actions costs anything:
 // - checkConflicts matches subjects by alias and decisions by the words of
 //   their choice (free). A Haiku judgement can come later behind LLM_ENABLED.
-// - getBlastRadius returns nothing until T19 (Teamwork Graph).
+// - getBlastRadius (and checkConflicts' atRisk) read the Teamwork Graph as the
+//   viewer (T19); free, but only works in a user's request.
 // - draftPageUpdate posts the draft as a page comment, as the person asking,
 //   only when post is true (the Rovo agent always asks with post: false).
 import {
@@ -14,12 +15,14 @@ import {
   isCurrent,
   normalizeAlias,
   type ActionName,
+  type AtRiskItem,
   type Decision,
   type DecisionState,
   type Edge,
   type PrecedentActions,
   type Subject,
 } from '../../packages/schema';
+import { blastRadius } from '../graph/blast';
 import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
@@ -30,6 +33,8 @@ export interface LedgerActionDeps {
   postPageComment?: PostPageComment;
   /** Who is looking: decisions are shown only if their source can be opened. */
   canView?: CanView;
+  /** What a superseded decision puts at risk (T19). */
+  blast?: (decision: Decision) => Promise<AtRiskItem[]>;
 }
 
 type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
@@ -81,6 +86,7 @@ export function createLedgerActions(
 function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): PrecedentActions {
   const postPageComment = deps.postPageComment ?? postPageCommentAsUser;
   const canView = deps.canView ?? createUserCanView();
+  const blast = deps.blast ?? ((d: Decision) => blastRadius(d));
 
   // Visibility-aware reads: nothing from a page or issue the viewer can't open.
   const currentOn = async (subjectId: string) => visibleOnly(canView, await repo.current(subjectId));
@@ -199,7 +205,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           planExcerpt: excerpt.trim().slice(0, 500),
           current,
           supersededMatch: stale ?? null,
-          atRisk: [],
+          atRisk: stale ? await blast(stale) : [],
         };
         const name = subject.canonicalName;
         const top = current.at(0);
@@ -290,9 +296,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
 
     async getBlastRadius(input) {
       const { decisionId } = ACTION_SCHEMAS.getBlastRadius.input.parse(input);
-      const { id } = await getDecision(decisionId);
-      // T19 fills this from the Teamwork Graph.
-      return output('getBlastRadius', { decisionId: id, items: [], cachedAt: null });
+      const decision = await getDecision(decisionId);
+      return output('getBlastRadius', { decisionId: decision.id, items: await blast(decision), cachedAt: null });
     },
 
     async listReviewQueue(input) {
