@@ -24,9 +24,12 @@ import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
+import { canSee, createUserCanView, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
   postPageComment?: PostPageComment;
+  /** Who is looking: decisions are shown only if their source can be opened. */
+  canView?: CanView;
 }
 
 type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
@@ -59,6 +62,25 @@ export function createLedgerActions(
   deps: LedgerActionDeps = {},
 ): PrecedentActions {
   const postPageComment = deps.postPageComment ?? postPageCommentAsUser;
+  const canView = deps.canView ?? createUserCanView();
+
+  // Visibility-aware reads: nothing from a page or issue the viewer can't open.
+  const currentOn = async (subjectId: string) => visibleOnly(canView, await repo.current(subjectId));
+  const decisionsForContent = async (ari: string) => visibleOnly(canView, await repo.decisionsForContent(ari));
+  async function timeline(subjectId: string): Promise<{ decisions: Decision[]; edges: Edge[] }> {
+    const all = await repo.timeline(subjectId);
+    const decisions = await visibleOnly(canView, all.decisions);
+    const ids = new Set(decisions.map((d) => d.id));
+    return { decisions, edges: all.edges.filter((e) => ids.has(e.fromId) && ids.has(e.toId)) };
+  }
+  async function visibleDecision(id: string): Promise<Decision | null> {
+    const d = await repo.getDecision(id);
+    return d && (await canSee(canView, d)) ? d : null;
+  }
+  async function supersededBy(id: string): Promise<Decision | null> {
+    const d = await repo.supersededBy(id);
+    return d && (await canSee(canView, d)) ? d : null;
+  }
   async function findSubject(text: string): Promise<Subject | null> {
     const exact = await repo.findSubjectByAlias(text);
     if (exact) return exact;
@@ -82,7 +104,7 @@ export function createLedgerActions(
   }
 
   async function getDecision(id: string): Promise<Decision> {
-    const d = await repo.getDecision(id);
+    const d = await visibleDecision(id);
     if (!d) throw new Error(`ledger: no decision ${id}`);
     return d;
   }
@@ -92,7 +114,7 @@ export function createLedgerActions(
     if (!isCurrent(decision)) return null;
     for (const e of edges ?? (await repo.edgesTouching([decision.id]))) {
       if (e.type !== 'CONTRADICTS' || (e.fromId !== decision.id && e.toId !== decision.id)) continue;
-      const other = await repo.getDecision(e.fromId === decision.id ? e.toId : e.fromId);
+      const other = await visibleDecision(e.fromId === decision.id ? e.toId : e.fromId);
       if (other && isCurrent(other)) return other;
     }
     return null;
@@ -114,7 +136,7 @@ export function createLedgerActions(
     async getCurrentDecision(input) {
       const { subject: text } = ACTION_SCHEMAS.getCurrentDecision.input.parse(input);
       const subject = await findSubject(text);
-      const current = subject ? (await repo.current(subject.id)).sort(newestFirst) : [];
+      const current = subject ? (await currentOn(subject.id)).sort(newestFirst) : [];
       return output('getCurrentDecision', { subject, current, contested: await isContested(current) });
     },
 
@@ -122,7 +144,7 @@ export function createLedgerActions(
       const { subject: text } = ACTION_SCHEMAS.getDecisionHistory.input.parse(input);
       const subject = await findSubject(text);
       if (!subject) return output('getDecisionHistory', { subject: null, decisions: [], edges: [] });
-      const { decisions, edges } = await repo.timeline(subject.id);
+      const { decisions, edges } = await timeline(subject.id);
       const ids = new Set(decisions.map((d) => d.id));
       return output('getDecisionHistory', {
         subject,
@@ -146,7 +168,7 @@ export function createLedgerActions(
 
       const findings = [];
       for (const subject of matched.values()) {
-        const { decisions } = await repo.timeline(subject.id);
+        const { decisions } = await timeline(subject.id);
         const current = decisions.filter(isCurrent).sort(newestFirst);
         const followsCurrent = current.some((d) => follows(text, d));
         const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && follows(text, d));
@@ -172,7 +194,7 @@ export function createLedgerActions(
             explanation: `Current decisions on ${name} contradict each other: ${current.map((d) => `"${d.choice}"`).join(' and ')}. Ask the owners before building on either.`,
           });
         } else if (stale) {
-          const winner = (await repo.supersededBy(stale.id)) ?? top;
+          const winner = (await supersededBy(stale.id)) ?? top;
           findings.push({
             ...base,
             verdict: 'conflicts' as const,
@@ -211,13 +233,13 @@ export function createLedgerActions(
     async getDecisionsForContent(input) {
       const { ari } = ACTION_SCHEMAS.getDecisionsForContent.input.parse(input);
       const items = [];
-      for (const decision of await repo.decisionsForContent(ari)) {
+      for (const decision of await decisionsForContent(ari)) {
         const state = await stateOf(decision);
         items.push({
           subject: await subjectOf(decision),
           decision,
           state,
-          supersededBy: state === 'superseded' ? await repo.supersededBy(decision.id) : null,
+          supersededBy: state === 'superseded' ? await supersededBy(decision.id) : null,
         });
       }
       return output('getDecisionsForContent', { items });
@@ -229,7 +251,8 @@ export function createLedgerActions(
       const all = wanted ? await repo.searchSubjects(wanted, 200) : await repo.listSubjects(500);
       const subjects = [];
       for (const subject of all) {
-        const { decisions, edges } = await repo.timeline(subject.id);
+        const { decisions, edges } = await timeline(subject.id);
+        if (decisions.length === 0) continue; // nothing this viewer may see
         const current = decisions.filter(isCurrent).sort(newestFirst);
         subjects.push({
           subject,
@@ -257,7 +280,7 @@ export function createLedgerActions(
     async listReviewQueue(input) {
       const { limit } = ACTION_SCHEMAS.listReviewQueue.input.parse(input);
       const items = [];
-      for (const decision of (await repo.pendingReview(limit)).filter(isCurrent)) {
+      for (const decision of await visibleOnly(canView, (await repo.pendingReview(limit)).filter(isCurrent))) {
         const conflictsWith = await rivalOf(decision);
         items.push({
           subject: await subjectOf(decision),
