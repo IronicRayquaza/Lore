@@ -34,9 +34,11 @@ const Subject = ({ subject, sample, onReview }: { subject: MapSubject; sample: b
         {subject.contested && (
           <SectionMessage appearance="warning" title="Current decisions contradict each other">
             <p>Ask their owners to agree before building on this.</p>
-            <Button spacing="compact" onClick={onReview}>
-              Review it
-            </Button>
+            <div className="notice-action">
+              <Button spacing="compact" onClick={onReview}>
+                Review it
+              </Button>
+            </div>
           </SectionMessage>
         )}
         <Timeline items={items} chosen={chosen?.decision.id ?? null} onChoose={setPicked} />
