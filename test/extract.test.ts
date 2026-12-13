@@ -129,6 +129,22 @@ describe('parseExtraction', () => {
     expect(decisions).toEqual([expect.objectContaining({ choice: 'Made up', confidence: 0.7 })]);
   });
 
+  it('keeps one decision per subject from a single source, the most confident', () => {
+    const quote = 'We will store user sessions in our main Postgres database, in a table called sessions.';
+    const { decisions, dropped } = parseExtraction(
+      {
+        decisions: [
+          { ...good, subject: 'release schedule', choice: 'No more Thursday releases', quote, confidence: 0.8 },
+          { ...good, subject: 'Release  Schedule', choice: 'After every merge', quote, confidence: 0.9 },
+          { ...good, subject: 'session storage', choice: 'Postgres', quote, confidence: 0.85 },
+        ],
+      },
+      doc,
+    );
+    expect(decisions.map((d) => d.choice)).toEqual(['After every merge', 'Postgres']);
+    expect(dropped).toEqual([{ choice: 'No more Thursday releases', reason: 'second decision on the same subject' }]);
+  });
+
   it('matches quotes despite case, curly quotes and spacing', () => {
     expect(quoteInText('we WILL store user sessions  in our main', doc.text)).toBe(true);
     expect(quoteInText('“We will store user sessions”', doc.text)).toBe(true);

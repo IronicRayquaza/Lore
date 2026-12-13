@@ -105,6 +105,8 @@ const SYSTEM = [
   'Stating a limit, rule or policy that applies from now on ("the API limit is 600 requests a minute") is a decision.',
   'Record the decision itself, not details around it: who is on call, when the work happens, follow-up tasks, or consequences ("so we don\'t need a cleanup job").',
   'Name the thing chosen in the choice ("GitHub Actions", not "switch the old server off"). Something kept only for a narrow exception is not a separate decision.',
+  'One change is one decision: if the text drops an old choice and states the new one ("no more Thursday releases; every change goes live when merged"), record a single decision whose choice is the new one ("after every merge").',
+  'Do not record an earlier decision the text only mentions as background ("with sessions in Redis, ..."): record what this text decides.',
   'Name the subject so that later decisions about the same thing would get the same subject.',
   'Documents often end with a line like "Asha Rao, 14 September 2026": that is the owner and the date. Prefer it over anything else.',
   'Copy the quote exactly from the document. Call the tool once with every decision; use an empty list if there are none.',
@@ -191,7 +193,27 @@ export function parseExtraction(args: unknown, doc: SourceDocument): Omit<Extrac
       confidence: Math.round(confidence * 100) / 100,
     });
   }
-  return { decisions, dropped };
+  return { decisions: onePerSubject(decisions, dropped), dropped };
+}
+
+/**
+ * One source states at most one decision per subject; a second one is almost
+ * always a detail or consequence of the first (T20 eval). Keeps the most
+ * confident, then the first.
+ */
+function onePerSubject(decisions: ExtractedDecision[], dropped: ExtractionResult['dropped']): ExtractedDecision[] {
+  const best = new Map<string, ExtractedDecision>();
+  for (const d of decisions) {
+    const key = d.subject.trim().replace(/\s+/g, ' ');
+    const kept = best.get(key);
+    if (!kept || d.confidence > kept.confidence) {
+      if (kept) dropped.push({ choice: kept.choice, reason: 'second decision on the same subject' });
+      best.set(key, d);
+    } else {
+      dropped.push({ choice: d.choice, reason: 'second decision on the same subject' });
+    }
+  }
+  return decisions.filter((d) => [...best.values()].includes(d));
 }
 
 /** Calls the LLM once, through the budget gate when a budget is given. */

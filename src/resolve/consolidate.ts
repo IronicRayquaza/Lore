@@ -45,6 +45,8 @@ const SYSTEM = [
   'Example: "session storage", "session store" and "session expiry" are one topic; "payment provider" and "card payments" are one topic.',
   'A rule about how a chosen thing is used (a limit, timeout, expiry, exception or schedule for it) belongs with the topic of that choice: "message queue" and "queue retry policy" are one topic.',
   'Names for the same thing at a different level of detail are one topic: "internal API protocol" and "how services talk to each other"; "file uploads" and "where uploaded files are stored".',
+  'Where one kind of thing is kept is one topic however it is named: "invoice archive" and "where old invoices are stored" are one topic.',
+  'If a subject\'s quote says it stops, moves or replaces something another subject chose ("we stop saving them on the app servers"), they are one topic.',
   'Do not group topics that are merely related: "product search" and "product photo storage" are different topics.',
   'Use the example decisions to judge: if a choice in one subject could replace a choice in another, they are one topic. Every subject appears in at most one group.',
 ].join('\n');
@@ -86,8 +88,11 @@ export async function consolidateSubjects(deps: ConsolidateDeps): Promise<Consol
 
   const lines: string[] = [];
   for (const [i, s] of subjects.entries()) {
-    const examples = (await repo.timeline(s.id)).decisions.slice(-2).map((d) => `"${d.choice}"`);
-    lines.push(`${i + 1}. ${s.canonicalName}${examples.length ? ` (e.g. ${examples.join(', ')})` : ''}`);
+    const decisions = (await repo.timeline(s.id)).decisions;
+    const examples = decisions.slice(-2).map((d) => `"${d.choice}"`);
+    const latest = decisions.at(-1);
+    const quote = latest ? ` Latest quote: "${latest.quote.slice(0, 140)}"` : '';
+    lines.push(`${i + 1}. ${s.canonicalName}${examples.length ? ` (e.g. ${examples.join(', ')})` : ''}.${quote}`);
   }
   const prompt = toolPrompt(SYSTEM, `Subjects:\n${lines.join('\n')}`, TOOL, MAX_OUTPUT_TOKENS);
   let args: unknown;
