@@ -1,14 +1,13 @@
 // M6 Confluence badge popover (Member B, T12), in UI Kit.
 import React from 'react';
-import ForgeReconciler, { Box, Spinner, Stack, Text } from '@forge/react';
-import { DecisionCard, LoadFailed, SampleNote } from './decision-card';
+import ForgeReconciler, { Box, Stack, Text } from '@forge/react';
+import { DecisionCard, LoadFailed, LoadingDecisions, SampleNote } from './decision-card';
 import type { PageDecisions } from './format';
 import { useDecisions } from './use-decisions';
 
 const App = () => {
-  const { data, failed } = useDecisions<PageDecisions>('getPageDecisions');
-  if (failed) return <LoadFailed hint="Close this and try again." />;
-  if (!data) return <Spinner label="Loading decisions" />;
+  const { data, failed, retry } = useDecisions<PageDecisions>('getPageDecisions');
+  if (!data) return <Box padding="space.200">{failed ? <LoadFailed retry={retry} /> : <LoadingDecisions />}</Box>;
   return (
     <Box padding="space.200">
       <Stack space="space.300">

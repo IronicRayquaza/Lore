@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { actions } from '../src/agent/actions';
-import { getAtRisk, getMapSubjects, getSubjectTimeline } from '../src/ui/decision-map';
+import { getAtRisk, getMapSubjects, getSubjectTimeline, relationsOf } from '../src/ui/decision-map';
 import { filterSubjects, type Filter } from '../static/decision-map/src/filter';
 
 const steps = async (subject: string) =>
@@ -56,6 +56,15 @@ describe('decision map', () => {
       expect.stringContaining('LUMEN-1'),
       expect.stringContaining('LUMEN-2'),
     ]);
+  });
+
+  it('says a repeated relation once', async () => {
+    const { decisions, edges } = await actions.getDecisionHistory({ subject: 'session storage' });
+    const edge = edges[0]!;
+    const from = decisions.find((d) => d.id === edge.fromId)!;
+    const twin = { ...decisions.find((d) => d.id === edge.toId)!, id: 'twin' };
+    const twice = [edge, { ...edge, id: 'edge-twin', toId: 'twin' }];
+    expect(relationsOf(from, [...decisions, twin], twice)).toEqual([{ type: edge.type, choice: twin.choice }]);
   });
 
   it('returns nothing for a subject that is gone', async () => {

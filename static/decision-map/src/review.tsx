@@ -4,7 +4,7 @@ import { invoke } from '@forge/bridge';
 import Button from '@atlaskit/button/new';
 import SectionMessage from '@atlaskit/section-message';
 import type { Decision } from '../../../packages/schema';
-import { longDate, ownerOf } from '../../../src/ui/format';
+import { longDate, ownerOf, sentence } from '../../../src/ui/format';
 import type { ReviewEntry, ReviewOutcome, ReviewQueue } from '../../../src/ui/map-types';
 import { PageUpdate } from './page-update';
 import { Failed, Loading, SourceLink, State } from './parts';
@@ -20,7 +20,7 @@ const Side = ({ decision, children }: { decision: Decision; children?: React.Rea
         {longDate(decision.validFrom)}
         {owner && 'name' in owner && ` · ${owner.name}`}
       </p>
-      <h3>{decision.choice}</h3>
+      <h3>{sentence(decision.choice)}</h3>
       {decision.quote && <blockquote>{decision.quote}</blockquote>}
       {decision.sources.map((s) => (
         <SourceLink key={s.id} href={s.url}>
@@ -69,7 +69,7 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
       <article className="card">
         <div className="card-top">
           <State state={conflictsWith ? 'contested' : 'pending-review'} />
-          <h2>{subject}</h2>
+          <h2>{sentence(subject)}</h2>
         </div>
         {conflictsWith ? (
           <>
@@ -88,7 +88,7 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
             <Side decision={decision}>
               {replaces.length > 0 && (
                 <p>
-                  Confirming it replaces <strong>{replaces.map((d) => d.choice).join(', ')}</strong>.
+                  Confirming it replaces <strong>{replaces.map((d) => sentence(d.choice)).join(', ')}</strong>.
                 </p>
               )}
               <div className="actions">
@@ -112,10 +112,10 @@ const Outcome = ({ outcome, sample }: { outcome: ReviewOutcome; sample: boolean 
   const { subject, decision, verdict, dropped } = outcome;
   const pages = dropped.flatMap((d) => d.stalePages.map((page) => ({ page, decisionId: d.decision.id })));
   return (
-    <SectionMessage appearance="success" title={`${verdict === 'confirm' ? 'Confirmed' : 'Rejected'}: ${decision.choice}`}>
+    <SectionMessage appearance="success" title={`${verdict === 'confirm' ? 'Confirmed' : 'Rejected'}: ${sentence(decision.choice)}`}>
       {dropped.map(({ decision: d }) => (
         <p key={d.id}>
-          <strong>{d.choice}</strong> is now {d.status === 'rejected' ? 'rejected' : 'superseded'}.
+          <strong>{sentence(d.choice)}</strong> is now {d.status === 'rejected' ? 'rejected' : 'superseded'}.
         </p>
       ))}
       {pages.length > 0 && (

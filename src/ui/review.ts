@@ -44,24 +44,21 @@ export function stalePagesOf(decision: Decision, history: History): StalePage[] 
 export async function getReviewQueue(layer: PrecedentActions = actions): Promise<ReviewQueue> {
   const { items } = await layer.listReviewQueue({ limit: 100 });
   const queued = new Set<string>();
-  const entries: ReviewEntry[] = [];
-  for (const { subject, decision, conflictsWith } of items) {
+  const waiting = items.filter(({ decision, conflictsWith }) => {
     // When both sides of a contradiction wait, one entry settles both.
-    if (conflictsWith && queued.has(conflictsWith.id)) continue;
+    if (conflictsWith && queued.has(conflictsWith.id)) return false;
     queued.add(decision.id);
-    const base = { subject: subject.canonicalName, decision, conflictsWith };
-    if (conflictsWith) {
-      entries.push({ ...base, replaces: [] });
-      continue;
-    }
-    const { decisions, edges } = await layer.getDecisionHistory({ subject: subject.canonicalName });
-    entries.push({
-      ...base,
-      replaces: decisions.filter(
-        (d) => isCurrent(d) && edges.some((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id && e.toId === d.id),
-      ),
-    });
-  }
+    return true;
+  });
+  const entries = await Promise.all(
+    waiting.map(async ({ subject, decision, conflictsWith }): Promise<ReviewEntry> => {
+      const base = { subject: subject.canonicalName, decision, conflictsWith };
+      if (conflictsWith) return { ...base, replaces: [] };
+      const { decisions, edges } = await layer.getDecisionHistory({ subject: subject.canonicalName });
+      const older = new Set(edges.filter((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id).map((e) => e.toId));
+      return { ...base, replaces: decisions.filter((d) => isCurrent(d) && older.has(d.id)) };
+    }),
+  );
   return { entries };
 }
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { EdgeType } from '../../../packages/schema';
-import { longDate, ownerOf } from '../../../src/ui/format';
+import { longDate, ownerOf, sentence } from '../../../src/ui/format';
 import type { TimelineItem } from '../../../src/ui/map-types';
 import { SourceLink, State } from './parts';
 
@@ -33,10 +33,10 @@ export const Timeline = ({ items, chosen, onChoose }: Props) => (
                 {owner && 'name' in owner && ` · ${owner.name}`}
               </span>
             </div>
-            <h2>{decision.choice}</h2>
+            <h2>{sentence(decision.choice)}</h2>
             {relations.map((r) => (
               <p key={r.type + r.choice} className="relation">
-                {RELATION[r.type]} <strong>{r.choice}</strong>
+                {RELATION[r.type]} <strong>{sentence(r.choice)}</strong>
               </p>
             ))}
             {decision.quote && <blockquote>{decision.quote}</blockquote>}

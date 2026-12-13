@@ -108,6 +108,17 @@ export function longDate(timestamp: string): string {
   });
 }
 
+const ACRONYMS = /\b(api|ci|sql|ui|url)\b/g;
+
+/**
+ * Names and choices come from the engine as it found them, often in lower case.
+ * "public api rate limit" reads "Public API rate limit"; "gRPC" stays as it is.
+ */
+export function sentence(text: string): string {
+  const fixed = text.replace(ACRONYMS, (word) => word.toUpperCase());
+  return /^[a-z][a-z'-]*(?![\w])/.test(fixed) ? fixed.charAt(0).toUpperCase() + fixed.slice(1) : fixed;
+}
+
 export type Owner = { accountId: string } | { name: string } | null;
 
 /** An account when there is one, else the name written in the source. */

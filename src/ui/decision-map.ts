@@ -43,6 +43,14 @@ export async function getMapSubjects(): Promise<MapSubjects> {
   };
 }
 
+/** How a decision relates to older ones. Two older decisions can make the same choice; say it once. */
+export function relationsOf(decision: Decision, decisions: Decision[], edges: Edge[]): TimelineItem['relations'] {
+  const found = edges
+    .filter((e) => e.fromId === decision.id)
+    .map((e) => ({ type: e.type, choice: decisions.find((d) => d.id === e.toId)?.choice ?? '' }));
+  return [...new Map(found.map((r) => [`${r.type} ${r.choice}`, r])).values()];
+}
+
 /** Newest first. null when the subject no longer exists. */
 export async function getSubjectTimeline(name: string): Promise<SubjectTimeline | null> {
   const { subject, decisions, edges } = await actions.getDecisionHistory({ subject: name });
@@ -51,10 +59,7 @@ export async function getSubjectTimeline(name: string): Promise<SubjectTimeline 
     .map((decision) => ({
       decision,
       state: stateIn(decision, decisions, edges),
-      // An edge goes from the newer decision to the older one.
-      relations: edges
-        .filter((e) => e.fromId === decision.id)
-        .map((e) => ({ type: e.type, choice: decisions.find((d) => d.id === e.toId)?.choice ?? '' })),
+      relations: relationsOf(decision, decisions, edges),
       stalePages: decision.validTo === null ? [] : stalePagesOf(decision, { decisions, edges }),
     }))
     .reverse();

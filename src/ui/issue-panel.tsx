@@ -2,15 +2,15 @@
 // relies on, found through the pages that mention it, and those made in its
 // own comments.
 import React from 'react';
-import ForgeReconciler, { Heading, SectionMessage, Spinner, Stack, Text } from '@forge/react';
-import { DecisionCard, LoadFailed, SampleNote } from './decision-card';
+import ForgeReconciler, { Heading, SectionMessage, Stack, Text } from '@forge/react';
+import { DecisionCard, LoadFailed, LoadingDecisions, SampleNote } from './decision-card';
 import type { IssueDecisions, ShownDecision } from './format';
 import { useDecisions } from './use-decisions';
 
 const Group = ({ title, lead, items }: { title: string; lead: string; items: ShownDecision[] }) =>
   items.length === 0 ? null : (
     <Stack space="space.200">
-      <Heading size="medium">{title}</Heading>
+      <Heading size="small">{title}</Heading>
       {items.map((item) => (
         <DecisionCard key={item.decision.id} item={item} lead={lead} showSource />
       ))}
@@ -18,9 +18,8 @@ const Group = ({ title, lead, items }: { title: string; lead: string; items: Sho
   );
 
 const App = () => {
-  const { data, failed } = useDecisions<IssueDecisions>('getIssueDecisions');
-  if (failed) return <LoadFailed hint="Reload the page to try again." />;
-  if (!data) return <Spinner label="Loading decisions" />;
+  const { data, failed, retry } = useDecisions<IssueDecisions>('getIssueDecisions');
+  if (!data) return failed ? <LoadFailed retry={retry} /> : <LoadingDecisions />;
   const { reliesOn, madeHere, linksChecked, sample } = data;
   return (
     <Stack space="space.300">

@@ -1,31 +1,43 @@
 import React, { useState } from 'react';
 import Textfield from '@atlaskit/textfield';
+import { sentence } from '../../../src/ui/format';
 import type { MapSubject } from '../../../src/ui/map-types';
 import { filterSubjects, FILTERS, type Filter } from './filter';
-import { State } from './parts';
+import { Loading, State } from './parts';
 
 interface Props {
-  subjects: MapSubject[];
+  /** null while they load; the review queue doesn't wait for them. */
+  subjects: MapSubject[] | null;
   chosen: string | null;
   onChoose: (id: string) => void;
   /** waiting is null while the queue loads or when it failed. */
   review: { waiting: number | null; open: boolean; onOpen: () => void };
 }
 
-export const SubjectList = ({ subjects, chosen, onChoose, review }: Props) => {
+export const SubjectList = ({ subjects, chosen, onChoose, review }: Props) => (
+  <nav className="subjects" aria-label="Subjects">
+    <button
+      type="button"
+      className="to-review"
+      aria-current={review.open ? 'page' : undefined}
+      onClick={review.onOpen}
+    >
+      Waiting for review {review.waiting !== null && <span className="count">{review.waiting}</span>}
+    </button>
+    {subjects ? (
+      <Subjects subjects={subjects} chosen={chosen} onChoose={onChoose} />
+    ) : (
+      <Loading label="Loading subjects" />
+    )}
+  </nav>
+);
+
+const Subjects = ({ subjects, chosen, onChoose }: Pick<Props, 'chosen' | 'onChoose'> & { subjects: MapSubject[] }) => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const shown = filterSubjects(subjects, query, filter);
   return (
-    <nav className="subjects" aria-label="Subjects">
-      <button
-        type="button"
-        className="to-review"
-        aria-current={review.open ? 'page' : undefined}
-        onClick={review.onOpen}
-      >
-        Waiting for review {review.waiting !== null && <span className="count">{review.waiting}</span>}
-      </button>
+    <>
       <Textfield
         aria-label="Search subjects"
         placeholder="Search subjects"
@@ -45,14 +57,14 @@ export const SubjectList = ({ subjects, chosen, onChoose, review }: Props) => {
           <li key={s.id}>
             <button type="button" aria-current={s.id === chosen ? 'true' : undefined} onClick={() => onChoose(s.id)}>
               <span className="subject-name">
-                <span className="name">{s.name}</span>
+                <span className="name">{sentence(s.name)}</span>
                 {s.contested && <State state="contested" />}
               </span>
-              <span className="quiet clip">{s.current.join(' · ') || 'Nothing current'}</span>
+              <span className="quiet clip">{s.current.map(sentence).join(' · ') || 'Nothing current'}</span>
             </button>
           </li>
         ))}
       </ul>
-    </nav>
+    </>
   );
 };

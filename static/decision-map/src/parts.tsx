@@ -28,7 +28,8 @@ export const SourceLink = ({ href, children }: { href: string; children: React.R
 
 export const Loading = ({ label }: { label: string }) => (
   <div className="loading">
-    <Spinner label={label} />
+    <Spinner size="large" />
+    <p role="status">{label}</p>
   </div>
 );
 

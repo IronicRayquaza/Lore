@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createMockActions, MOCK_IDS as ID, pageAri } from '../src/agent/mock';
 import { MOCK_LEDGER, type MockLedger } from '../src/agent/mock/fixtures';
 import { getSubjectTimeline } from '../src/ui/decision-map';
+import { sentence } from '../src/ui/format';
 import { getReviewQueue, review, updatePage } from '../src/ui/review';
 
 /** The mock ledger, with an unsure replacement: 30-day logs may replace an older page. */
@@ -117,4 +118,16 @@ describe('page update', () => {
       expect.arrayContaining([['superseded', 1], ['current', 0]]),
     );
   });
+});
+
+describe('sentence', () => {
+  it.each([
+    ['public api rate limit', 'Public API rate limit'],
+    ['main Postgres database', 'Main Postgres database'],
+    ['gRPC', 'gRPC'],
+    ['gRPC between services', 'gRPC between services'],
+    ['Redis', 'Redis'],
+    ['30 minutes', '30 minutes'],
+    ['single-page app', 'Single-page app'],
+  ])('shows %s as %s', (text, shown) => expect(sentence(text)).toBe(shown));
 });

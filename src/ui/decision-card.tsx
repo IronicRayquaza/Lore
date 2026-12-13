@@ -1,17 +1,18 @@
 // One decision with its state, in UI Kit. Shared by the Confluence popover and
 // the Jira panel.
 import React from 'react';
-import { Heading, Inline, Link, Lozenge, SectionMessage, Stack, Strong, Text, User } from '@forge/react';
+import { Button, Heading, Inline, Link, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, User } from '@forge/react';
 import type { Decision } from '../../packages/schema';
-import { LOZENGES, longDate, ownerOf, type ShownDecision } from './format';
+import { LOZENGES, longDate, ownerOf, sentence, type ShownDecision } from './format';
 
-const OwnerLine = ({ decision }: { decision: Decision }) => {
+/** When and by whom, on one line. */
+const DecidedLine = ({ decision }: { decision: Decision }) => {
   const owner = ownerOf(decision);
-  if (!owner) return <Text>Owner: not recorded</Text>;
-  if ('name' in owner) return <Text>Owner: {owner.name}</Text>;
+  const date = longDate(decision.validFrom);
+  if (!owner) return <Text>Decided {date}</Text>;
   return (
     <Text>
-      Owner: <User accountId={owner.accountId} />
+      Decided {date} by {'name' in owner ? owner.name : <User accountId={owner.accountId} />}
     </Text>
   );
 };
@@ -33,10 +34,9 @@ const SourceLine = ({ decision }: { decision: Decision }) => {
 const OtherDecision = ({ decision }: { decision: Decision }) => (
   <Stack space="space.050">
     <Text>
-      <Strong>{decision.choice}</Strong>
+      <Strong>{sentence(decision.choice)}</Strong>
     </Text>
-    <Text>Decided {longDate(decision.validFrom)}</Text>
-    <OwnerLine decision={decision} />
+    <DecidedLine decision={decision} />
     <SourceLine decision={decision} />
   </Stack>
 );
@@ -54,15 +54,14 @@ export const DecisionCard = ({ item, lead, showSource = false }: Props) => {
   return (
     <Stack space="space.100">
       <Inline space="space.100" alignBlock="center">
-        <Heading size="small">{item.subject.charAt(0).toUpperCase() + item.subject.slice(1)}</Heading>
+        <Heading size="small">{sentence(item.subject)}</Heading>
         <Lozenge appearance={appearance}>{label}</Lozenge>
       </Inline>
       <Stack space="space.050">
         <Text>
-          {lead}: <Strong>{item.decision.choice}</Strong>
+          {lead}: <Strong>{sentence(item.decision.choice)}</Strong>
         </Text>
-        <Text>Decided {longDate(item.decision.validFrom)}</Text>
-        {item.state !== 'superseded' && <OwnerLine decision={item.decision} />}
+        <DecidedLine decision={item.decision} />
         {showSource && <SourceLine decision={item.decision} />}
       </Stack>
       {item.supersededBy && (
@@ -87,8 +86,15 @@ export const SampleNote = () => (
   </Text>
 );
 
-export const LoadFailed = ({ hint }: { hint: string }) => (
+export const LoadingDecisions = () => (
+  <Inline space="space.100" alignBlock="center">
+    <Spinner size="small" label="Loading decisions" />
+    <Text color="color.text.subtle">Loading decisions</Text>
+  </Inline>
+);
+
+export const LoadFailed = ({ retry }: { retry: () => void }) => (
   <SectionMessage appearance="warning" title="Couldn't load the decisions">
-    <Text>{hint}</Text>
+    <Button onClick={retry}>Try again</Button>
   </SectionMessage>
 );

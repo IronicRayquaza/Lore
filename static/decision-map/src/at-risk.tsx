@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AtRiskItem } from '../../../packages/schema';
+import { sentence } from '../../../src/ui/format';
 import type { AtRisk, TimelineItem } from '../../../src/ui/map-types';
 import { PageUpdate } from './page-update';
 import { Failed, Loading, SourceLink } from './parts';
@@ -18,7 +19,7 @@ export const AtRiskPanel = ({ subject, item, sample }: { subject: string; item: 
     <aside className="at-risk" aria-label="Work at risk">
       <h2>Work at risk</h2>
       <p className="quiet">
-        May still rely on <strong>{item.decision.choice}</strong>, which was replaced.
+        May still rely on <strong>{sentence(item.decision.choice)}</strong>, which was replaced.
       </p>
       {item.stalePages.length > 0 && (
         <section>
