@@ -4,6 +4,7 @@ import api, { route } from '@forge/api';
 import type { SourceKind } from '../../packages/schema';
 import { adfToText, storageToText } from '../extract/text';
 import { containerAriOf, parseSourceAri, type SourceRef } from './aris';
+import { jiraSiteUrl } from './site';
 
 export interface SourceDocument {
   sourceAri: string;
@@ -75,7 +76,8 @@ async function fetchJiraComment(ref: Extract<SourceRef, { kind: 'jira-comment' }
   const issue = await getJson<JiraIssue>(
     await jira.requestJira(route`/rest/api/3/issue/${ref.issueId}?fields=summary`),
   );
-  const origin = new URL(comment.self).origin;
+  // Without the site's address the link is wrong for now; the hourly tick repairs it.
+  const origin = (await jiraSiteUrl()) ?? new URL(comment.self).origin;
   const key = issue?.key ?? ref.issueId;
   return {
     sourceAri,
