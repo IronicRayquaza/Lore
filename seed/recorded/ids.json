@@ -1,290 +1,290 @@
 {
-  "site": "https://one-atlas-ingp.atlassian.net",
-  "cloudId": "cbb48034-255a-4bf5-82cc-3894a6de1a74",
+  "site": "https://one-atlas-kfqm.atlassian.net",
+  "cloudId": "bd03ab75-dfa6-4c9d-b558-3d2f43ffb81e",
   "space": "LUMENENG",
   "project": "LUMEN",
   "issues": {
     "session-index": {
-      "id": "66401",
+      "id": "66400",
       "key": "LUMEN-1"
     },
     "session-cleanup": {
-      "id": "66402",
+      "id": "66401",
       "key": "LUMEN-2"
     },
     "checkout-latency": {
-      "id": "66403",
+      "id": "66402",
       "key": "LUMEN-3"
     },
     "pricing-client": {
-      "id": "66404",
+      "id": "66403",
       "key": "LUMEN-4"
     },
     "checkout-outage": {
-      "id": "66405",
+      "id": "66404",
       "key": "LUMEN-5"
     },
     "payment-setup": {
-      "id": "66406",
+      "id": "66405",
       "key": "LUMEN-6"
     },
     "payment-webhooks": {
-      "id": "66407",
+      "id": "66406",
       "key": "LUMEN-7"
     },
     "payment-fees": {
-      "id": "66408",
+      "id": "66407",
       "key": "LUMEN-8"
     },
     "search-quality": {
-      "id": "66409",
+      "id": "66408",
       "key": "LUMEN-9"
     },
     "search-synonyms": {
-      "id": "66410",
+      "id": "66409",
       "key": "LUMEN-10"
     },
     "release-pain": {
-      "id": "66411",
+      "id": "66410",
       "key": "LUMEN-11"
     },
     "image-uploads": {
-      "id": "66412",
+      "id": "66411",
       "key": "LUMEN-12"
     },
     "image-disk": {
-      "id": "66413",
+      "id": "66412",
       "key": "LUMEN-13"
     },
     "rate-limit": {
-      "id": "66414",
+      "id": "66413",
       "key": "LUMEN-14"
     },
     "order-cleanup": {
-      "id": "66415",
+      "id": "66414",
       "key": "LUMEN-15"
     },
     "log-format": {
-      "id": "66416",
+      "id": "66415",
       "key": "LUMEN-16"
     },
     "rounding-bug": {
-      "id": "66417",
+      "id": "66416",
       "key": "LUMEN-17"
     },
     "error-tracking": {
-      "id": "66418",
+      "id": "66417",
       "key": "LUMEN-18"
     },
     "ci-slow": {
-      "id": "66419",
+      "id": "66418",
       "key": "LUMEN-19"
     },
     "feature-flags": {
-      "id": "66420",
+      "id": "66419",
       "key": "LUMEN-20"
     },
     "seller-login": {
-      "id": "66421",
+      "id": "66420",
       "key": "LUMEN-21"
     }
   },
   "items": {
     "session-postgres": {
       "type": "page",
-      "id": "3833859",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3833859/ADR-001+Where+we+store+user+sessions"
+      "id": "3801089",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3801089/ADR-001+Where+we+store+user+sessions"
     },
     "rpc-rest": {
       "type": "page",
-      "id": "3833885",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3833885/Architecture+meeting+notes+16+September"
+      "id": "3833857",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3833857/Architecture+meeting+notes+16+September"
     },
     "payments-stripe": {
       "type": "page",
-      "id": "4030465",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030465/Payments+kickoff+notes"
+      "id": "3866625",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3866625/Payments+kickoff+notes"
     },
     "frontend-react": {
       "type": "page",
-      "id": "3604832",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3604832/ADR-002+Frontend+framework"
+      "id": "3899393",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3899393/ADR-002+Frontend+framework"
     },
     "search-postgres": {
       "type": "page",
-      "id": "3637259",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3637259/Product+search+plan"
+      "id": "3932161",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3932161/Product+search+plan"
     },
     "noise-backup": {
       "type": "comment",
       "id": "84900",
-      "issueId": "66401",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-1?focusedCommentId=84900"
+      "issueId": "66400",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-1?focusedCommentId=84900"
     },
     "release-weekly": {
       "type": "page",
-      "id": "4030491",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030491/How+we+release"
+      "id": "3899415",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3899415/How+we+release"
     },
     "ci-github": {
       "type": "comment",
       "id": "84901",
-      "issueId": "66419",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-19?focusedCommentId=84901"
+      "issueId": "66418",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-19?focusedCommentId=84901"
     },
     "images-disk": {
       "type": "page",
-      "id": "3506739",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3506739/Product+photos+first+version"
+      "id": "3735556",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3735556/Product+photos+first+version"
     },
     "logs-json": {
       "type": "comment",
       "id": "84902",
-      "issueId": "66416",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-16?focusedCommentId=84902"
+      "issueId": "66415",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-16?focusedCommentId=84902"
     },
     "money-cents": {
       "type": "comment",
       "id": "84903",
-      "issueId": "66417",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-17?focusedCommentId=84903"
+      "issueId": "66416",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-17?focusedCommentId=84903"
     },
     "rate-100": {
       "type": "page",
-      "id": "3538963",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3538963/Public+API+limits"
+      "id": "3899439",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3899439/Public+API+limits"
     },
     "errors-sentry": {
       "type": "comment",
       "id": "84904",
-      "issueId": "66418",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-18?focusedCommentId=84904"
+      "issueId": "66417",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-18?focusedCommentId=84904"
     },
     "noise-question": {
       "type": "comment",
       "id": "84905",
-      "issueId": "66409",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-9?focusedCommentId=84905"
+      "issueId": "66408",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-9?focusedCommentId=84905"
     },
     "orders-7-years": {
       "type": "page",
-      "id": "3768322",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3768322/How+long+we+keep+customer+data"
+      "id": "3964929",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3964929/How+long+we+keep+customer+data"
     },
     "flags-tool": {
       "type": "comment",
       "id": "84906",
-      "issueId": "66420",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-20?focusedCommentId=84906"
+      "issueId": "66419",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-20?focusedCommentId=84906"
     },
     "noise-status": {
       "type": "page",
-      "id": "4063233",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4063233/Weekly+update+30+October"
+      "id": "3768331",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3768331/Weekly+update+30+October"
     },
     "rpc-grpc": {
       "type": "page",
-      "id": "4030515",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/4030515/ADR-003+gRPC+for+internal+calls"
+      "id": "3964953",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3964953/ADR-003+gRPC+for+internal+calls"
     },
     "login-second-step": {
       "type": "comment",
       "id": "84907",
-      "issueId": "66421",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-21?focusedCommentId=84907"
+      "issueId": "66420",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-21?focusedCommentId=84907"
     },
     "logs-json-again": {
       "type": "comment",
       "id": "84908",
-      "issueId": "66416",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-16?focusedCommentId=84908"
+      "issueId": "66415",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-16?focusedCommentId=84908"
     },
     "payments-adyen": {
       "type": "comment",
       "id": "84909",
-      "issueId": "66408",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-8?focusedCommentId=84909"
+      "issueId": "66407",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-8?focusedCommentId=84909"
     },
     "search-opensearch": {
       "type": "comment",
       "id": "84910",
-      "issueId": "66409",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-9?focusedCommentId=84910"
+      "issueId": "66408",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-9?focusedCommentId=84910"
     },
     "images-object-storage": {
       "type": "comment",
       "id": "84911",
-      "issueId": "66413",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-13?focusedCommentId=84911"
+      "issueId": "66412",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-13?focusedCommentId=84911"
     },
     "noise-proposal": {
       "type": "comment",
       "id": "84912",
-      "issueId": "66403",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-3?focusedCommentId=84912"
+      "issueId": "66402",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-3?focusedCommentId=84912"
     },
     "session-redis": {
       "type": "comment",
       "id": "84913",
-      "issueId": "66403",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-3?focusedCommentId=84913"
+      "issueId": "66402",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-3?focusedCommentId=84913"
     },
     "release-on-merge": {
       "type": "comment",
       "id": "84914",
-      "issueId": "66411",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-11?focusedCommentId=84914"
+      "issueId": "66410",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-11?focusedCommentId=84914"
     },
     "rpc-deadline": {
       "type": "comment",
       "id": "84915",
-      "issueId": "66405",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-5?focusedCommentId=84915"
+      "issueId": "66404",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-5?focusedCommentId=84915"
     },
     "money-cents-again": {
       "type": "page",
-      "id": "3997707",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3997707/Refunds+how+amounts+work"
+      "id": "3997697",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3997697/Refunds+how+amounts+work"
     },
     "session-expiry": {
       "type": "comment",
       "id": "84916",
-      "issueId": "66402",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-2?focusedCommentId=84916"
+      "issueId": "66401",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-2?focusedCommentId=84916"
     },
     "rate-600": {
       "type": "comment",
       "id": "84917",
-      "issueId": "66414",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-14?focusedCommentId=84917"
+      "issueId": "66413",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-14?focusedCommentId=84917"
     },
     "orders-2-years": {
       "type": "comment",
       "id": "84918",
-      "issueId": "66415",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-15?focusedCommentId=84918"
+      "issueId": "66414",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-15?focusedCommentId=84918"
     },
     "release-holiday": {
       "type": "page",
-      "id": "3932162",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3932162/Holiday+plan+2026"
+      "id": "3964977",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3964977/Holiday+plan+2026"
     },
     "payments-adyen-again": {
       "type": "comment",
       "id": "84919",
-      "issueId": "66406",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-6?focusedCommentId=84919"
+      "issueId": "66405",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-6?focusedCommentId=84919"
     },
     "noise-thanks": {
       "type": "comment",
       "id": "84920",
-      "issueId": "66413",
-      "url": "https://one-atlas-ingp.atlassian.net/browse/LUMEN-13?focusedCommentId=84920"
+      "issueId": "66412",
+      "url": "https://one-atlas-kfqm.atlassian.net/browse/LUMEN-13?focusedCommentId=84920"
     },
     "browsers": {
       "type": "page",
-      "id": "3932184",
-      "url": "https://one-atlas-ingp.atlassian.net/wiki/spaces/LUMENENG/pages/3932184/Which+browsers+we+support"
+      "id": "3997719",
+      "url": "https://one-atlas-kfqm.atlassian.net/wiki/spaces/LUMENENG/pages/3997719/Which+browsers+we+support"
     }
   }
 }
