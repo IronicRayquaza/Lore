@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ACTION_SCHEMAS } from '../packages/schema';
 import { choiceWords, createLedgerActions } from '../src/actions';
+import { draftToStorage } from '../src/actions/confluence';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
 
@@ -101,12 +102,47 @@ describe('real action layer', () => {
     expect((await repo.current(ids.rate.id)).map((d) => d.choice)).toEqual(['600 requests per minute']);
   });
 
-  it('drafts a page update without claiming to post it', async () => {
-    const { actions, ids } = await ledger();
-    const out = await actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: PAGE });
-    expect(out).toMatchObject({ posted: false, commentUrl: null });
-    expect(out.draft).toContain('Current decision (2026-11-20): Redis.');
-    expect(ACTION_SCHEMAS.draftPageUpdate.output.parse(out)).toEqual(out);
+  it('drafts a page update and posts it only when asked', async () => {
+    const { repo, ids } = await ledger();
+    const postPageComment = vi.fn(async () => ({ url: 'https://x/wiki/spaces/E/pages/1?focusedCommentId=9' }));
+    const actions = createLedgerActions(repo, { postPageComment });
+
+    const draftOnly = await actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: PAGE, post: false });
+    expect(draftOnly).toMatchObject({ posted: false, commentUrl: null });
+    expect(draftOnly.draft).toContain('Current decision (2026-11-20): Redis.');
+    expect(postPageComment).not.toHaveBeenCalled();
+
+    const posted = await actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: PAGE });
+    expect(posted).toMatchObject({ posted: true, commentUrl: 'https://x/wiki/spaces/E/pages/1?focusedCommentId=9' });
+    expect(postPageComment).toHaveBeenCalledWith('1', expect.stringContaining('<p>Current decision (2026-11-20): Redis.</p>'));
+    expect(ACTION_SCHEMAS.draftPageUpdate.output.parse(posted)).toEqual(posted);
+
+    await expect(actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: ISSUE })).rejects.toThrow(/not a Confluence page/);
+  });
+
+  it('turns the draft into safe Confluence storage with links', () => {
+    expect(draftToStorage('Use <Redis> & more\nSource: https://x/browse/L-3')).toBe(
+      '<p>Use &lt;Redis&gt; &amp; more</p><p>Source: <a href="https://x/browse/L-3">https://x/browse/L-3</a></p>',
+    );
+  });
+
+  it('confirming a decision held back by an unsure SUPERSEDES closes the older one', async () => {
+    const { repo, actions, ids } = await ledger();
+    const old = await repo.insertDecision({
+      subjectId: ids.sessions.id,
+      choice: 'Memcached',
+      rationale: '',
+      quote: 'We use Memcached.',
+      ownerAri: null,
+      confidence: 0.9,
+      status: 'confirmed',
+      validFrom: '2026-12-01T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'p' },
+    });
+    await repo.addEdge({ fromId: old.id, toId: ids.redis.id, type: 'SUPERSEDES', classifiedBy: 'llm', confidence: 0.6 });
+    await repo.setStatus(old.id, 'proposed');
+    await actions.reviewDecision({ decisionId: old.id, verdict: 'confirm' });
+    expect((await repo.current(ids.sessions.id)).map((d) => d.choice)).toEqual(['Memcached']);
   });
 
   it('picks the words that name a choice', () => {

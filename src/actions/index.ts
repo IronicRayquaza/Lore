@@ -7,8 +7,8 @@
 // - checkConflicts matches subjects by alias and decisions by the words of
 //   their choice (free). A Haiku judgement can come later behind LLM_ENABLED.
 // - getBlastRadius returns nothing until T19 (Teamwork Graph).
-// - draftPageUpdate returns the draft; posting the comment arrives with T21,
-//   so it reports posted: false even when asked to post.
+// - draftPageUpdate posts the draft as a page comment, as the person asking,
+//   only when post is true (the Rovo agent always asks with post: false).
 import {
   ACTION_SCHEMAS,
   isCurrent,
@@ -20,8 +20,14 @@ import {
   type PrecedentActions,
   type Subject,
 } from '../../packages/schema';
+import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
+import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
+
+export interface LedgerActionDeps {
+  postPageComment?: PostPageComment;
+}
 
 type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
 
@@ -48,7 +54,11 @@ export function choiceWords(choice: string): string[] {
 
 const follows = (text: string, d: Decision) => choiceWords(d.choice).some((w) => mentions(text, w));
 
-export function createLedgerActions(repo: LedgerRepo = new LedgerRepo()): PrecedentActions {
+export function createLedgerActions(
+  repo: LedgerRepo = new LedgerRepo(),
+  deps: LedgerActionDeps = {},
+): PrecedentActions {
+  const postPageComment = deps.postPageComment ?? postPageCommentAsUser;
   async function findSubject(text: string): Promise<Subject | null> {
     const exact = await repo.findSubjectByAlias(text);
     if (exact) return exact;
@@ -182,7 +192,7 @@ export function createLedgerActions(repo: LedgerRepo = new LedgerRepo()): Preced
     },
 
     async draftPageUpdate(input) {
-      const { decisionId, pageAri } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
+      const { decisionId, pageAri, post } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
       const decision = await getDecision(decisionId);
       const source = decision.sources.at(0);
       const draft = [
@@ -191,8 +201,11 @@ export function createLedgerActions(repo: LedgerRepo = new LedgerRepo()): Preced
         `Why: ${decision.rationale || decision.quote}`,
         ...(source ? [`Source: ${source.url}`] : []),
       ].join('\n');
-      // Posting the comment arrives with T21.
-      return output('draftPageUpdate', { pageAri, draft, posted: false, commentUrl: null });
+      if (!post) return output('draftPageUpdate', { pageAri, draft, posted: false, commentUrl: null });
+      const page = parseSourceAri(pageAri);
+      if (page?.kind !== 'confluence-page') throw new Error('draftPageUpdate: pageAri is not a Confluence page');
+      const { url } = await postPageComment(page.pageId, draftToStorage(draft));
+      return output('draftPageUpdate', { pageAri, draft, posted: true, commentUrl: url });
     },
 
     async getDecisionsForContent(input) {
@@ -264,6 +277,13 @@ export function createLedgerActions(repo: LedgerRepo = new LedgerRepo()): Preced
       const decision = await getDecision(decisionId);
       const rival = await rivalOf(decision);
       await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
+      if (verdict === 'confirm') {
+        // An unsure SUPERSEDES sent this decision to review without closing the
+        // older one; the owner's confirmation completes it.
+        for (const e of await repo.edgesTouching([decision.id])) {
+          if (e.type === 'SUPERSEDES' && e.fromId === decision.id) await repo.closeValidity(e.toId, decision.validFrom);
+        }
+      }
       if (verdict === 'confirm' && rival) {
         if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
           await repo.closeValidity(rival.id, decision.validFrom);
