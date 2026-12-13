@@ -4,7 +4,7 @@
 // subject list into topics; groups at or above 0.7 confidence are merged into
 // their oldest subject. It only pays when subjects were added since the last
 // run (marker in KVS), and runs in the reconcile queue, one job at a time.
-import { z } from 'zod';
+import { normalizeAlias } from '../../packages/schema';
 import { BudgetRefusedError, type Budget } from '../extract/budget';
 import { callTool, defaultChat, toolPrompt, type LlmChat, type ToolSpec } from '../extract/llm';
 import type { LedgerRepo } from '../ledger/repo';
@@ -51,9 +51,49 @@ const SYSTEM = [
   'Use the example decisions to judge: if a choice in one subject could replace a choice in another, they are one topic. Every subject appears in at most one group.',
 ].join('\n');
 
-const Groups = z.object({
-  groups: z.array(z.object({ members: z.array(z.number().int()), confidence: z.number().min(0).max(1) })),
-});
+export interface Group {
+  /** 1-based subject numbers. */
+  members: number[];
+  confidence: number;
+}
+
+const asJson = (v: unknown): unknown => {
+  if (typeof v !== 'string') return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+};
+
+/**
+ * Reads the model's groups leniently: the final run's consolidation returned
+ * an answer that the strict schema threw away, so nothing merged (T20).
+ * Accepts numbers sent as text, subject names instead of numbers, a
+ * confidence as text or as a percentage, and a missing confidence (taken as
+ * the merge threshold). Exported for tests.
+ */
+export function readGroups(args: unknown, subjectNames: string[]): Group[] {
+  const root = asJson(args);
+  const list = asJson(root && typeof root === 'object' ? (root as { groups?: unknown }).groups : root);
+  if (!Array.isArray(list)) return [];
+  const byName = new Map(subjectNames.map((n, i) => [normalizeAlias(n), i + 1]));
+  return list.flatMap((raw) => {
+    const g = asJson(raw);
+    if (!g || typeof g !== 'object') return [];
+    const rawMembers = asJson((g as { members?: unknown }).members);
+    const members = (Array.isArray(rawMembers) ? rawMembers : []).flatMap((m) => {
+      const n = typeof m === 'number' ? m : typeof m === 'string' && /^\s*\d+\s*$/.test(m) ? Number(m) : NaN;
+      if (Number.isInteger(n)) return [n];
+      const named = typeof m === 'string' ? byName.get(normalizeAlias(m)) : undefined;
+      return named ? [named] : [];
+    });
+    let confidence = Number((g as { confidence?: unknown }).confidence);
+    if (!Number.isFinite(confidence)) confidence = MERGE_CONFIDENCE;
+    if (confidence > 1 && confidence <= 100) confidence /= 100;
+    return [{ members, confidence: Math.min(1, Math.max(0, confidence)) }];
+  });
+}
 
 export interface ConsolidateDeps {
   repo: LedgerRepo;
@@ -105,10 +145,10 @@ export async function consolidateSubjects(deps: ConsolidateDeps): Promise<Consol
     throw error;
   }
 
-  const parsed = Groups.safeParse(args);
+  const groups = readGroups(args, subjects.map((s) => s.canonicalName));
   const merged: Array<[string, string]> = [];
   const used = new Set<number>();
-  for (const group of parsed.success ? parsed.data.groups : []) {
+  for (const group of groups) {
     if (group.confidence < MERGE_CONFIDENCE) continue;
     const members = [...new Set(group.members)]
       .filter((n) => n >= 1 && n <= subjects.length && !used.has(n))
@@ -121,6 +161,14 @@ export async function consolidateSubjects(deps: ConsolidateDeps): Promise<Consol
       for (const alias of [drop.canonicalName, ...drop.aliases]) await repo.addAlias(keep.id, alias);
       merged.push([keep.id, drop.id]);
     }
+  }
+  if (merged.length === 0) {
+    // Show what the model said, so a silent "nothing merged" can be diagnosed.
+    console.log('consolidate: no merges', {
+      subjects: subjects.length,
+      groupsRead: groups.length,
+      answer: JSON.stringify(args).slice(0, 2000),
+    });
   }
   await deps.setMarker(await repo.newestSubjectAt());
   return { status: 'done', merged, tokens };
