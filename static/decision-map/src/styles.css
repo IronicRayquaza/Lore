@@ -144,3 +144,6 @@ main > h1 + p { margin: 4px 0 20px; }
   /* Keeps the decisions in view below a long list. */
   .subjects ul { max-height: 240px; overflow-y: auto; }
 }
+
+.demo { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 640px; margin-top: 24px; }
+.demo progress { width: 100%; height: 8px; accent-color: var(--ds-background-brand-bold, #1868db); }

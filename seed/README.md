@@ -2,6 +2,11 @@
 
 `seed.ts` fills an Atlassian site with a made-up online shop, Lumen Market: the Confluence space `LUMENENG` and the Jira project `LUMEN`. The content is in `story.json` and the right answers are in `expected.json`: 30 decisions from September to December 2026, plus a few items that only look like decisions.
 
+Two ways to load it:
+
+- **From the app:** open the Decision Map on a site with no decisions and press **Load demo content**. No token needed. You need permission to create Jira projects and Confluence spaces (`src/ui/demo.ts`).
+- **With the script:** the steps below. Use it when you need `--reset` or the IDs for the eval.
+
 ## Set up once
 
 1. Create an API token **without scopes** at https://id.atlassian.com/manage-profile/security/api-tokens. Your account needs permission to create Jira projects and Confluence spaces on the site.

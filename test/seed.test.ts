@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { MARKER, commentBody, pageBody } from '../seed/content';
 import {
-  MARKER,
   STORY,
   checkStory,
-  commentBody,
-  pageBody,
   readConfig,
   seed,
   type Story,
