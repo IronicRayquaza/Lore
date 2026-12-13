@@ -1,11 +1,12 @@
 // M6 Decision Map (Member B, T22): every subject, how its decisions changed, and
 // the work that may still rely on a replaced one.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import SectionMessage from '@atlaskit/section-message';
 import { sentence } from '../../../src/ui/format';
-import type { MapSubject, MapSubjects, ReviewQueue, SubjectTimeline } from '../../../src/ui/map-types';
+import type { DemoStatus, MapSubject, MapSubjects, ReviewQueue, SubjectTimeline } from '../../../src/ui/map-types';
 import { AtRiskPanel } from './at-risk';
+import { NoDecisions } from './demo';
 import { Failed, Loading } from './parts';
 import { Review } from './review';
 import { SubjectList } from './subject-list';
@@ -15,6 +16,9 @@ import { useSubjectPath } from './use-subject-path';
 
 /** The review queue's place in the page's address, where a subject's id goes. */
 const REVIEW = 'review';
+/** Decisions keep arriving for a while after the demo is loaded (S06). */
+const READING_MS = 10 * 60_000;
+const READING_POLL_MS = 15_000;
 
 const Subject = ({ subject, sample, onReview }: { subject: MapSubject; sample: boolean; onReview: () => void }) => {
   const remote = useRemote<SubjectTimeline | null>('getSubjectTimeline', { subject: subject.name });
@@ -51,7 +55,21 @@ const Subject = ({ subject, sample, onReview }: { subject: MapSubject; sample: b
 export const App = () => {
   const map = useRemote<MapSubjects>('getMapSubjects');
   const queue = useRemote<ReviewQueue>('getReviewQueue');
+  const demo = useRemote<DemoStatus>('getDemoStatus');
   const [id, choose] = useSubjectPath();
+  const status = demo.status === 'ready' ? demo.data : null;
+  const refreshMap = map.status === 'ready' ? map.refresh : undefined;
+  const refreshQueue = queue.status === 'ready' ? queue.refresh : undefined;
+  const readingUntil = status?.reads && status.loadedAt ? status.loadedAt + READING_MS : 0;
+  useEffect(() => {
+    if (readingUntil <= Date.now()) return;
+    const timer = setInterval(() => {
+      if (Date.now() > readingUntil) clearInterval(timer);
+      refreshMap?.();
+      refreshQueue?.();
+    }, READING_POLL_MS);
+    return () => clearInterval(timer);
+  }, [readingUntil, refreshMap, refreshQueue]);
   const reviewing = id === REVIEW;
   const openReview = () => choose(REVIEW);
   if (map.status === 'failed') return <Failed what="the Decision Map" retry={map.retry} />;
@@ -64,11 +82,8 @@ export const App = () => {
     if (queue.status === 'ready') queue.refresh();
   };
   if (subjects?.length === 0) {
-    return (
-      <SectionMessage title="No decisions yet">
-        <p>Precedent adds decisions here as it finds them in Confluence pages and Jira comments.</p>
-      </SectionMessage>
-    );
+    if (demo.status === 'loading') return <Loading label="Loading decisions" />;
+    return <NoDecisions status={status} onLoaded={() => demo.status === 'ready' && demo.refresh()} />;
   }
   return (
     <>

@@ -71,3 +71,21 @@ export interface PageUpdate {
 export interface AtRisk {
   items: AtRiskItem[];
 }
+
+/** Why the demo can't be loaded: the names are taken, or the person may not create them. */
+export type DemoProblem = 'exists' | 'forbidden';
+
+/** Loading the demo content from inside the app (S06). */
+export interface DemoStatus {
+  /** unavailable: the app doesn't have the permissions yet. */
+  phase: 'unavailable' | 'ready' | 'started' | 'loaded';
+  done: number;
+  total: number;
+  /** Milliseconds since 1970; null until loaded. */
+  loadedAt: number | null;
+  /** False while finding decisions is turned off. */
+  reads: boolean;
+  /** Wait this long before the next call. */
+  waitSeconds: number;
+  problem: DemoProblem | null;
+}

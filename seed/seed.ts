@@ -9,6 +9,17 @@
 // own date in the text. They are created in story order, one at a time.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import {
+  MARKER,
+  commentBody,
+  issueRequest,
+  pageRequest,
+  pickIssueType,
+  projectRequest,
+  spaceRequest,
+  type IssueType,
+  // @ts-expect-error Node runs this file as it is, so the import needs its extension.
+} from './content.ts';
 import expected from './expected.json' with { type: 'json' };
 import story from './story.json' with { type: 'json' };
 
@@ -62,9 +73,6 @@ export const STORY: Story = {
   })),
 };
 
-/** Marks what this script made. --reset refuses to delete anything without it. */
-export const MARKER = 'Demo data made by the Precedent seed script.';
-
 export interface SeedConfig {
   /** For example https://my-site.atlassian.net */
   site: string;
@@ -87,45 +95,6 @@ export interface SeedResult {
   project: string;
   issues: Record<string, { id: string; key: string }>;
   items: Record<string, { type: 'page' | 'comment'; id: string; issueId?: string; url: string }>;
-}
-
-// ---- Content ----
-
-const escapeHtml = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** "2026-09-14" as "14 September 2026". */
-export function longDate(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
-}
-
-const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
-const jiraDoc = (paragraphs: string[]) => ({
-  type: 'doc',
-  version: 1,
-  content: paragraphs.map(paragraph),
-});
-
-export function commentBody(item: StoryItem) {
-  return jiraDoc([...item.text, `${item.owner}, ${longDate(item.date)}`]);
-}
-
-/** Confluence storage format. Issue links become Jira smart links. */
-export function pageBody(item: StoryItem, issueUrls: string[]): string {
-  const links = issueUrls.map((url) => {
-    const safe = escapeHtml(url);
-    return `<li><p><a href="${safe}" data-card-appearance="inline">${safe}</a></p></li>`;
-  });
-  return [
-    `<p>${escapeHtml(item.owner)}, ${longDate(item.date)}</p>`,
-    ...item.text.map((t) => `<p>${escapeHtml(t)}</p>`),
-    ...(links.length ? ['<h2>Related work</h2>', `<ul>${links.join('')}</ul>`] : []),
-  ].join('');
 }
 
 // ---- Story checks ----
@@ -271,26 +240,13 @@ export async function seed(
   await removeEarlierSeed(api, s, options);
 
   log(`Creating Jira project ${s.project.key}`);
-  await api.call('POST', '/rest/api/3/project', {
-    key: s.project.key,
-    name: s.project.name,
-    description: MARKER,
-    projectTypeKey: 'software',
-    projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-agility-kanban',
-    leadAccountId: me.accountId,
-  });
-  const { issueTypes } = await api.call<{
-    issueTypes: { id: string; name: string; subtask: boolean }[];
-  }>('GET', projectPath(s.project.key));
-  const type = issueTypes.find((t) => t.name === 'Task') ?? issueTypes.find((t) => !t.subtask);
+  await api.call('POST', '/rest/api/3/project', projectRequest(s.project, me.accountId));
+  const { issueTypes } = await api.call<{ issueTypes: IssueType[] }>('GET', projectPath(s.project.key));
+  const type = pickIssueType(issueTypes);
   if (!type) throw new Error('The new Jira project has no issue type to use.');
 
   log(`Creating Confluence space ${s.space.key}`);
-  const space = await api.call<{ id: number | string }>('POST', '/wiki/rest/api/space', {
-    key: s.space.key,
-    name: s.space.name,
-    description: { plain: { value: MARKER, representation: 'plain' } },
-  });
+  const space = await api.call<{ id: number | string }>('POST', '/wiki/rest/api/space', spaceRequest(s.space));
 
   const result: SeedResult = {
     site: config.site,
@@ -303,14 +259,7 @@ export async function seed(
 
   // Issues first, so pages can link to them. They contain no decisions.
   for (const issue of s.issues) {
-    const made = await api.call<{ id: string; key: string }>('POST', '/rest/api/3/issue', {
-      fields: {
-        project: { key: s.project.key },
-        issuetype: { id: type.id },
-        summary: issue.summary,
-        description: jiraDoc([issue.description]),
-      },
-    });
+    const made = await api.call<{ id: string; key: string }>('POST', '/rest/api/3/issue', issueRequest(s.project.key, type.id, issue));
     result.issues[issue.id] = { id: made.id, key: made.key };
   }
   log(`Created ${s.issues.length} issues`);
@@ -321,12 +270,7 @@ export async function seed(
       const made = await api.call<{ id: string; _links: { webui: string } }>(
         'POST',
         '/wiki/api/v2/pages',
-        {
-          spaceId: String(space.id),
-          status: 'current',
-          title: item.title,
-          body: { representation: 'storage', value: pageBody(item, urls) },
-        },
+        pageRequest(String(space.id), item, urls),
       );
       const url = `${config.site}/wiki${made._links.webui}`;
       result.items[item.id] = { type: 'page', id: made.id, url };
