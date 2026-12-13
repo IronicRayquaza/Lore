@@ -272,14 +272,21 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
       return output('listReviewQueue', { items });
     },
 
-    // Assumption until T21 settles it: confirming one side of a contradiction
-    // resolves it. The newer side supersedes the older; confirming the older
-    // side rejects the newer.
+    // Same rules as the real layer (T21). Confirming one side of a contradiction
+    // resolves it: the newer side supersedes the older; confirming the older
+    // side rejects the newer. Confirming an unsure SUPERSEDES completes it.
     async reviewDecision(input) {
       const { decisionId, verdict } = ACTION_SCHEMAS.reviewDecision.input.parse(input);
       const decision = getDecision(decisionId);
       const rival = rivalOf(decision);
       decision.status = verdict === 'confirm' ? 'confirmed' : 'rejected';
+      if (verdict === 'confirm') {
+        for (const e of ledger.edges) {
+          if (e.type !== 'SUPERSEDES' || e.fromId !== decision.id) continue;
+          const older = getDecision(e.toId);
+          older.validTo ??= decision.validFrom;
+        }
+      }
       if (verdict === 'confirm' && rival) {
         if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
           rival.validTo = decision.validFrom;

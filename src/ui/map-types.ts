@@ -24,11 +24,48 @@ export interface TimelineItem {
   state: DecisionState;
   /** How this decision relates to earlier ones. */
   relations: { type: EdgeType; choice: string }[];
+  /** Pages that still state this decision although it was replaced. */
+  stalePages: StalePage[];
 }
 export interface SubjectTimeline {
   id: string;
   name: string;
   items: TimelineItem[];
+}
+
+/** A Confluence page that still states a decision which no longer stands. */
+export interface StalePage {
+  ari: string;
+  title: string;
+  url: string;
+}
+
+/** One decision waiting for a person (T23). */
+export interface ReviewEntry {
+  subject: string;
+  decision: Decision;
+  /** The other side of a contradiction; null when the engine was just unsure. */
+  conflictsWith: Decision | null;
+  /** Current decisions that confirming this one would replace. */
+  replaces: Decision[];
+}
+export interface ReviewQueue {
+  /** Oldest first. */
+  entries: ReviewEntry[];
+}
+export interface ReviewOutcome {
+  subject: string;
+  decision: Decision;
+  verdict: 'confirm' | 'reject';
+  /** Decisions that stood before this review and no longer do. */
+  dropped: { decision: Decision; stalePages: StalePage[] }[];
+}
+
+/** The note for a stale page, as a draft or as the posted comment. */
+export interface PageUpdate {
+  draft: string;
+  posted: boolean;
+  commentUrl: string | null;
 }
 
 export interface AtRisk {

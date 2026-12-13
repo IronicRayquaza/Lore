@@ -1,0 +1,127 @@
+// M9 review UI, backend side (Member B, T23): the queue of decisions waiting for
+// a person, the verdict on one, and the note on a page that still states a
+// replaced decision. The rules themselves live in the action layer (T21).
+import type Resolver from '@forge/resolver';
+import { z } from 'zod';
+import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
+import { SAMPLE, actions } from '../agent/actions';
+import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
+
+type History = { decisions: Decision[]; edges: Edge[] };
+
+/** What stands today in place of a replaced or rejected decision; null if nothing does. */
+export function replacementOf(decision: Decision, { decisions, edges }: History): Decision | null {
+  const byId = new Map(decisions.map((d) => [d.id, d]));
+  const seen = new Set<string>();
+  let at = decision;
+  while (!isCurrent(at)) {
+    if (seen.has(at.id)) return null;
+    seen.add(at.id);
+    const id = at.id;
+    const successor = edges.filter((e) => e.type === 'SUPERSEDES' && e.toId === id).at(-1)?.fromId;
+    // Rejecting one side of a contradiction leaves the other side standing.
+    const winner = edges
+      .filter((e) => e.type === 'CONTRADICTS' && [e.fromId, e.toId].includes(id))
+      .map((e) => byId.get(e.fromId === id ? e.toId : e.fromId))
+      .find((d) => d !== undefined && isCurrent(d));
+    const next = (successor && byId.get(successor)) || winner;
+    if (!next) return null;
+    at = next;
+  }
+  return at.id === decision.id ? null : at;
+}
+
+/** Confluence pages that still state a decision which no longer stands. */
+export function stalePagesOf(decision: Decision, history: History): StalePage[] {
+  const standing = replacementOf(decision, history);
+  if (!standing) return [];
+  const upToDate = new Set(standing.sources.map((s) => s.ari));
+  return decision.sources
+    .filter((s) => s.kind === 'confluence-page' && !upToDate.has(s.ari))
+    .map((s) => ({ ari: s.ari, title: s.title ?? 'Confluence page', url: s.url }));
+}
+
+export async function getReviewQueue(layer: PrecedentActions = actions): Promise<ReviewQueue> {
+  const { items } = await layer.listReviewQueue({ limit: 100 });
+  const queued = new Set<string>();
+  const entries: ReviewEntry[] = [];
+  for (const { subject, decision, conflictsWith } of items) {
+    // When both sides of a contradiction wait, one entry settles both.
+    if (conflictsWith && queued.has(conflictsWith.id)) continue;
+    queued.add(decision.id);
+    const base = { subject: subject.canonicalName, decision, conflictsWith };
+    if (conflictsWith) {
+      entries.push({ ...base, replaces: [] });
+      continue;
+    }
+    const { decisions, edges } = await layer.getDecisionHistory({ subject: subject.canonicalName });
+    entries.push({
+      ...base,
+      replaces: decisions.filter(
+        (d) => isCurrent(d) && edges.some((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id && e.toId === d.id),
+      ),
+    });
+  }
+  return { entries };
+}
+
+/** null when the decision is no longer waiting, for example because someone else reviewed it. */
+export async function review(
+  decisionId: string,
+  verdict: 'confirm' | 'reject',
+  layer: PrecedentActions = actions,
+): Promise<ReviewOutcome | null> {
+  const { items } = await layer.listReviewQueue({ limit: 100 });
+  const entry = items.find((i) => [i.decision.id, i.conflictsWith?.id].includes(decisionId));
+  if (!entry) return null;
+  const subject = entry.subject.canonicalName;
+  const before = await layer.getDecisionHistory({ subject });
+  const { decision } = await layer.reviewDecision({ decisionId, verdict });
+  const after = await layer.getDecisionHistory({ subject });
+
+  const stood = new Set(before.decisions.filter(isCurrent).map((d) => d.id));
+  const dropped = after.decisions.filter((d) => d.id !== decisionId && stood.has(d.id) && !isCurrent(d));
+  return {
+    subject,
+    decision,
+    verdict,
+    dropped: dropped.map((d) => ({ decision: d, stalePages: stalePagesOf(d, after) })),
+  };
+}
+
+/**
+ * Drafts the note for a page that states a replaced decision, and posts it as a
+ * comment when asked. The caller names only the replaced decision and the page;
+ * what stands instead is worked out here.
+ */
+export async function updatePage(
+  input: { subject: string; decisionId: string; pageAri: string; post: boolean },
+  layer: PrecedentActions = actions,
+  sample = SAMPLE,
+): Promise<PageUpdate | null> {
+  const history = await layer.getDecisionHistory({ subject: input.subject });
+  const stale = history.decisions.find((d) => d.id === input.decisionId);
+  const standing = stale && replacementOf(stale, history);
+  if (!stale || !standing || !stalePagesOf(stale, history).some((p) => p.ari === input.pageAri)) return null;
+  // Sample data never reaches a real page, so don't claim that it did.
+  const post = input.post && !sample;
+  const result = await layer.draftPageUpdate({ decisionId: standing.id, pageAri: input.pageAri, post });
+  return { draft: result.draft, posted: result.posted, commentUrl: result.commentUrl };
+}
+
+const ReviewPayload = z.object({ decisionId: Id, verdict: z.enum(['confirm', 'reject']) });
+const PagePayload = z.object({
+  subject: z.string().trim().min(1).max(255),
+  decisionId: Id,
+  pageAri: z.string().max(255),
+});
+
+export function defineReview(resolver: Resolver): void {
+  resolver.define('getReviewQueue', () => getReviewQueue());
+  resolver.define('reviewDecision', ({ payload }) => {
+    const { decisionId, verdict } = ReviewPayload.parse(payload);
+    return review(decisionId, verdict);
+  });
+  resolver.define('draftPageUpdate', ({ payload }) => updatePage({ ...PagePayload.parse(payload), post: false }));
+  resolver.define('postPageUpdate', ({ payload }) => updatePage({ ...PagePayload.parse(payload), post: true }));
+}

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { AtRiskItem } from '../../../packages/schema';
 import type { AtRisk, TimelineItem } from '../../../src/ui/map-types';
+import { PageUpdate } from './page-update';
 import { Failed, Loading, SourceLink } from './parts';
 import { useRemote } from './use-remote';
 
@@ -11,7 +12,7 @@ const KINDS: [AtRiskItem['kind'], string][] = [
   ['team', 'Teams'],
 ];
 
-export const AtRiskPanel = ({ item }: { item: TimelineItem }) => {
+export const AtRiskPanel = ({ subject, item, sample }: { subject: string; item: TimelineItem; sample: boolean }) => {
   const remote = useRemote<AtRisk>('getAtRisk', { decisionId: item.decision.id });
   return (
     <aside className="at-risk" aria-label="Work at risk">
@@ -19,6 +20,14 @@ export const AtRiskPanel = ({ item }: { item: TimelineItem }) => {
       <p className="quiet">
         May still rely on <strong>{item.decision.choice}</strong>, which was replaced.
       </p>
+      {item.stalePages.length > 0 && (
+        <section>
+          <h3>{item.stalePages.length === 1 ? 'Page to update' : 'Pages to update'}</h3>
+          {item.stalePages.map((page) => (
+            <PageUpdate key={page.ari} subject={subject} decisionId={item.decision.id} page={page} sample={sample} />
+          ))}
+        </section>
+      )}
       {remote.status === 'loading' && <Loading label="Loading work at risk" />}
       {remote.status === 'failed' && <Failed what="work at risk" retry={remote.retry} />}
       {remote.status === 'ready' && remote.data.items.length === 0 && <p>No linked work found.</p>}

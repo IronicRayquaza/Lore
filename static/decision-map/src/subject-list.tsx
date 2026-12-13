@@ -8,14 +8,24 @@ interface Props {
   subjects: MapSubject[];
   chosen: string | null;
   onChoose: (id: string) => void;
+  /** waiting is null while the queue loads or when it failed. */
+  review: { waiting: number | null; open: boolean; onOpen: () => void };
 }
 
-export const SubjectList = ({ subjects, chosen, onChoose }: Props) => {
+export const SubjectList = ({ subjects, chosen, onChoose, review }: Props) => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const shown = filterSubjects(subjects, query, filter);
   return (
     <nav className="subjects" aria-label="Subjects">
+      <button
+        type="button"
+        className="to-review"
+        aria-current={review.open ? 'page' : undefined}
+        onClick={review.onOpen}
+      >
+        Waiting for review {review.waiting !== null && <span className="count">{review.waiting}</span>}
+      </button>
       <Textfield
         aria-label="Search subjects"
         placeholder="Search subjects"

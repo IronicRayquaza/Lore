@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Id, isCurrent, type Decision, type DecisionState, type Edge } from '../../packages/schema';
 import { SAMPLE, actions } from '../agent/actions';
 import type { AtRisk, MapSubjects, SubjectTimeline, TimelineItem } from './map-types';
+import { stalePagesOf } from './review';
 
 /** The same rules as the contract's DecisionState, worked out from a subject's history. */
 export function stateIn(decision: Decision, decisions: Decision[], edges: Edge[]): DecisionState {
@@ -54,6 +55,7 @@ export async function getSubjectTimeline(name: string): Promise<SubjectTimeline 
       relations: edges
         .filter((e) => e.fromId === decision.id)
         .map((e) => ({ type: e.type, choice: decisions.find((d) => d.id === e.toId)?.choice ?? '' })),
+      stalePages: decision.validTo === null ? [] : stalePagesOf(decision, { decisions, edges }),
     }))
     .reverse();
   return { id: subject.id, name: subject.canonicalName, items };

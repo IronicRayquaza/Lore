@@ -1,5 +1,6 @@
 // M6 in-product UI, backend side (Member B): the Confluence badge (T12), the
-// Jira issue panel (T16) and the Decision Map (T22, in decision-map.ts).
+// Jira issue panel (T16), the Decision Map (T22, in decision-map.ts) and its
+// review queue (T23, in review.ts).
 import Resolver from '@forge/resolver';
 import { isCurrent, type ContentDecision } from '../../packages/schema';
 import { SAMPLE, actions } from '../agent/actions';
@@ -7,6 +8,7 @@ import { issueAri, pageAri } from '../ingest/aris';
 import { defineDecisionMap } from './decision-map';
 import { badgeFor, byUrgency, type Badge, type IssueDecisions, type PageDecisions, type ShownDecision } from './format';
 import { linkedPageIds } from './linked-pages';
+import { defineReview } from './review';
 
 /** The parts of the Forge payload and context that identify the page. */
 interface ContentContext {
@@ -102,4 +104,5 @@ const definitions = new Resolver();
 definitions.define('getPageDecisions', ({ context }) => getPageDecisions(context as ContentContext));
 definitions.define('getIssueDecisions', ({ context }) => getIssueDecisions(context as IssueContext));
 defineDecisionMap(definitions);
+defineReview(definitions);
 export const resolver = definitions.getDefinitions();

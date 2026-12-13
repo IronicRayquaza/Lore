@@ -1,0 +1,175 @@
+// M9 review queue (Member B, T23): decisions that wait for a person, settled in one click.
+import React, { useState } from 'react';
+import { invoke } from '@forge/bridge';
+import Button from '@atlaskit/button/new';
+import SectionMessage from '@atlaskit/section-message';
+import type { Decision } from '../../../packages/schema';
+import { longDate, ownerOf } from '../../../src/ui/format';
+import type { ReviewEntry, ReviewOutcome, ReviewQueue } from '../../../src/ui/map-types';
+import { PageUpdate } from './page-update';
+import { Failed, Loading, SourceLink, State } from './parts';
+import type { Remote } from './use-remote';
+
+type Verdict = 'confirm' | 'reject';
+
+const Side = ({ decision, children }: { decision: Decision; children?: React.ReactNode }) => {
+  const owner = ownerOf(decision);
+  return (
+    <div className="side">
+      <p className="quiet">
+        {longDate(decision.validFrom)}
+        {owner && 'name' in owner && ` · ${owner.name}`}
+      </p>
+      <h3>{decision.choice}</h3>
+      {decision.quote && <blockquote>{decision.quote}</blockquote>}
+      {decision.sources.map((s) => (
+        <SourceLink key={s.id} href={s.url}>
+          {s.title ?? 'Open the source'}
+        </SourceLink>
+      ))}
+      {children}
+    </div>
+  );
+};
+
+const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: ReviewOutcome | null) => void }) => {
+  const { subject, decision, conflictsWith, replaces } = entry;
+  /** The button that was pressed, as "decision verdict". */
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const decide = async (decisionId: string, verdict: Verdict) => {
+    setBusy(`${decisionId} ${verdict}`);
+    setFailed(false);
+    try {
+      onDone((await invoke<ReviewOutcome | null>('reviewDecision', { decisionId, verdict })) as ReviewOutcome | null);
+    } catch (error) {
+      console.error('review failed', error);
+      setFailed(true);
+      setBusy(null);
+    }
+  };
+  const button = (d: Decision, verdict: Verdict, label: string, primary = false) => (
+    <Button
+      appearance={primary ? 'primary' : 'default'}
+      aria-label={`${label}: ${d.choice}`}
+      isLoading={busy === `${d.id} ${verdict}`}
+      isDisabled={busy !== null}
+      onClick={() => decide(d.id, verdict)}
+    >
+      {label}
+    </Button>
+  );
+
+  const sides = conflictsWith
+    ? [decision, conflictsWith].sort((a, b) => Date.parse(a.validFrom) - Date.parse(b.validFrom))
+    : [];
+  return (
+    <li>
+      <article className="card">
+        <div className="card-top">
+          <State state={conflictsWith ? 'contested' : 'pending-review'} />
+          <h2>{subject}</h2>
+        </div>
+        {conflictsWith ? (
+          <>
+            <p className="relation">These contradict each other. Which one stands?</p>
+            <div className="sides">
+              {sides.map((d) => (
+                <Side key={d.id} decision={d}>
+                  <div className="actions">{button(d, 'confirm', 'Keep this one')}</div>
+                </Side>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="relation">Precedent isn&apos;t sure about this one. Is it a real decision?</p>
+            <Side decision={decision}>
+              {replaces.length > 0 && (
+                <p>
+                  Confirming it replaces <strong>{replaces.map((d) => d.choice).join(', ')}</strong>.
+                </p>
+              )}
+              <div className="actions">
+                {button(decision, 'confirm', 'Confirm', true)}
+                {button(decision, 'reject', 'Reject')}
+              </div>
+            </Side>
+          </>
+        )}
+        {failed && (
+          <p className="problem" role="alert">
+            Couldn&apos;t save your answer. Try again.
+          </p>
+        )}
+      </article>
+    </li>
+  );
+};
+
+const Outcome = ({ outcome, sample }: { outcome: ReviewOutcome; sample: boolean }) => {
+  const { subject, decision, verdict, dropped } = outcome;
+  const pages = dropped.flatMap((d) => d.stalePages.map((page) => ({ page, decisionId: d.decision.id })));
+  return (
+    <SectionMessage appearance="success" title={`${verdict === 'confirm' ? 'Confirmed' : 'Rejected'}: ${decision.choice}`}>
+      {dropped.map(({ decision: d }) => (
+        <p key={d.id}>
+          <strong>{d.choice}</strong> is now {d.status === 'rejected' ? 'rejected' : 'superseded'}.
+        </p>
+      ))}
+      {pages.length > 0 && (
+        <p>{pages.length === 1 ? 'This page still states' : 'These pages still state'} the old decision:</p>
+      )}
+      {pages.map(({ page, decisionId }) => (
+        <PageUpdate key={decisionId + page.ari} subject={subject} decisionId={decisionId} page={page} sample={sample} />
+      ))}
+    </SectionMessage>
+  );
+};
+
+interface Props {
+  queue: Remote<ReviewQueue>;
+  sample: boolean;
+  /** Called after every answer, so the counts and the subject list catch up. */
+  onReviewed: () => void;
+}
+
+export const Review = ({ queue, sample, onReviewed }: Props) => {
+  const [outcomes, setOutcomes] = useState<ReviewOutcome[]>([]);
+  const [answered, setAnswered] = useState<string[]>([]);
+  const [gone, setGone] = useState(false);
+
+  const done = (entry: ReviewEntry, outcome: ReviewOutcome | null) => {
+    setAnswered((ids) => [...ids, entry.decision.id]);
+    setGone(outcome === null);
+    if (outcome) setOutcomes((all) => [outcome, ...all]);
+    onReviewed();
+  };
+
+  const entries = queue.status === 'ready' ? queue.data.entries.filter((e) => !answered.includes(e.decision.id)) : [];
+  return (
+    <main className="review">
+      <h1>Review</h1>
+      <p className="quiet">Decisions that need a person, oldest first</p>
+      <div className="outcomes" role="status">
+        {gone && (
+          <SectionMessage title="Already reviewed">
+            <p>Someone else settled that decision, so your answer wasn&apos;t saved.</p>
+          </SectionMessage>
+        )}
+        {outcomes.map((o) => (
+          <Outcome key={o.decision.id} outcome={o} sample={sample} />
+        ))}
+      </div>
+      {queue.status === 'loading' && <Loading label="Loading the review queue" />}
+      {queue.status === 'failed' && <Failed what="the review queue" retry={queue.retry} />}
+      {queue.status === 'ready' && entries.length === 0 && <p>Nothing is waiting for review.</p>}
+      <ul className="queue">
+        {entries.map((e) => (
+          <Entry key={e.decision.id} entry={e} onDone={(outcome) => done(e, outcome)} />
+        ))}
+      </ul>
+    </main>
+  );
+};
