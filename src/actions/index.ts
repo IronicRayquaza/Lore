@@ -57,10 +57,28 @@ export function choiceWords(choice: string): string[] {
 
 const follows = (text: string, d: Decision) => choiceWords(d.choice).some((w) => mentions(text, w));
 
+/**
+ * The action layer. Surfaces create it once per module, and Forge reuses warm
+ * runtimes across invocations (and users), so every call builds its actions
+ * afresh: permission answers are never shared between calls.
+ */
 export function createLedgerActions(
   repo: LedgerRepo = new LedgerRepo(),
   deps: LedgerActionDeps = {},
 ): PrecedentActions {
+  const names = Object.keys(ACTION_SCHEMAS) as ActionName[];
+  return Object.fromEntries(
+    names.map((name) => [
+      name,
+      (input: unknown) => {
+        const fresh = buildLedgerActions(repo, deps) as unknown as Record<ActionName, (i: unknown) => Promise<unknown>>;
+        return fresh[name](input);
+      },
+    ]),
+  ) as unknown as PrecedentActions;
+}
+
+function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): PrecedentActions {
   const postPageComment = deps.postPageComment ?? postPageCommentAsUser;
   const canView = deps.canView ?? createUserCanView();
 
