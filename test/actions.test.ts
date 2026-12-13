@@ -127,6 +127,37 @@ describe('real action layer', () => {
     }
   });
 
+  it('checkConflicts is not fooled by a subject word inside the current choice', async () => {
+    // The wording on the demo site: both choices say "sessions", and so does the plan.
+    const repo = new LedgerRepo({ db: createSqliteExecutor() });
+    const s = await repo.createSubject('session store', ['session expiry', 'user session storage']);
+    const add = (choice: string, date: string) =>
+      repo.insertDecision({
+        subjectId: s.id,
+        choice,
+        rationale: 'r',
+        quote: 'q',
+        ownerAri: null,
+        ownerName: 'Ben Ortiz',
+        confidence: 0.9,
+        status: 'confirmed',
+        validFrom: `${date}T00:00:00.000Z`,
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+      });
+    const postgres = await add('main Postgres database (sessions table)', '2026-09-14');
+    const redis = await add('Redis', '2026-11-20');
+    await add('Redis removes sessions after 30 minutes without activity', '2026-12-01');
+    await repo.closeValidity(postgres.id, redis.validFrom);
+    await repo.addEdge({ fromId: redis.id, toId: postgres.id, type: 'SUPERSEDES', classifiedBy: 'llm', confidence: 0.95 });
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => [] });
+    const plan = "We'll keep user sessions in Postgres, add an index to the session table, and run a nightly cleanup job.";
+    const verdict = async (input: { plan: string; subjects?: string[] }) => (await actions.checkConflicts(input)).findings.map((f) => f.verdict);
+    expect(await verdict({ plan })).toEqual(['conflicts']);
+    expect(await verdict({ plan, subjects: ['session storage'] })).toEqual(['conflicts']);
+    expect(await verdict({ plan: "We'll keep the session store in Postgres and delete old sessions." })).toEqual(['conflicts']);
+    expect(await verdict({ plan: 'Keep user sessions in Redis.', subjects: ['session storage'] })).toEqual(['agrees']);
+  });
+
   it('checkConflicts looks up the subjects sharing the most plan words first', async () => {
     const { repo, actions } = await ledger();
     // 16 subjects that share only "migration" with the plan, all sorted before the real one.
