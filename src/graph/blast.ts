@@ -10,6 +10,7 @@
 //                      owners and contributors (curated), owners' teams (2 hops)
 //   Jira comment    -> the issue it was made in (from the ledger, no graph call)
 // Each lookup fails on its own: one broken query never empties the rest.
+// Transient graph errors are retried briefly first (see RETRY_WAITS_MS).
 import api from '@forge/api';
 import type { AtRiskItem, Decision } from '../../packages/schema';
 import { parseSourceAri } from '../ingest/aris';
@@ -100,22 +101,51 @@ export interface BlastDeps {
   /** Persisted query key for PAGE_WORK_ITEMS_CYPHER; linked issues are skipped without it. */
   pageWorkItemsKey?: string;
   log?: (message: string, error: unknown) => void;
+  /** Waits between retries; replaced in tests. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
-async function attempt<T>(what: string, run: () => Promise<T>, fallback: T, log: BlastDeps['log']): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    log?.(`blast radius: ${what} failed`, error);
-    return fallback;
-  }
+// The graph sometimes answers "Permission checks are temporarily unavailable.
+// Please retry after a short delay." (seen 14 Dec on a fresh site for ~25 min,
+// and once on an older site for a minute). A second try often works, so each
+// lookup retries transient errors with a short wait. The retries share one
+// budget per call, so a long outage costs at most a few seconds of waiting
+// (Forge resolvers time out at 25 s), then the lookup is skipped as before.
+const RETRY_WAITS_MS = [300, 900];
+const RETRY_BUDGET = 4;
+
+/** True for graph errors worth retrying. Exported for tests. */
+export function isTransientGraphError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /temporarily unavailable|retry after|rate limit|HTTP (429|5\d\d)\b/i.test(message);
 }
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Promise<AtRiskItem[]> {
   const graph = deps.graph ?? graphAsUser;
   const key = deps.pageWorkItemsKey ?? process.env['TWG_PAGE_ISSUES_QUERY_KEY'];
   const log = deps.log ?? ((message, error) => console.warn(message, error));
+  const sleep = deps.sleep ?? wait;
+  let retriesLeft = RETRY_BUDGET;
   const found: AtRiskItem[] = [];
+
+  async function attempt<T>(what: string, run: () => Promise<T>, fallback: T): Promise<T> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await run();
+      } catch (error) {
+        if (tries < RETRY_WAITS_MS.length && retriesLeft > 0 && isTransientGraphError(error)) {
+          retriesLeft--;
+          log(`blast radius: ${what} failed, retrying`, error);
+          await sleep(RETRY_WAITS_MS[tries]!);
+          continue;
+        }
+        log(`blast radius: ${what} failed`, error);
+        return fallback;
+      }
+    }
+  }
 
   for (const source of decision.sources) {
     const ref = parseSourceAri(source.ari);
@@ -137,15 +167,14 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
         'linked issues',
         () => graph(PAGE_WORK_ITEMS, { queryKey: key, queryParams: { id: source.ari } }),
         null,
-        log,
       );
       found.push(...workItemsFrom(data));
     }
-    const peopleData = obj(await attempt('page people', () => graph(PAGE_PEOPLE, { id: source.ari }), null, log));
+    const peopleData = obj(await attempt('page people', () => graph(PAGE_PEOPLE, { id: source.ari }), null));
     const owners = people(peopleData['owners'], 'page owner');
     found.push(...owners, ...people(peopleData['contributors'], 'contributor'));
     for (const owner of owners.slice(0, MAX_TEAMS_FOR)) {
-      found.push(...teams(await attempt('owner teams', () => graph(USER_TEAMS, { userId: owner.ari }), null, log)));
+      found.push(...teams(await attempt('owner teams', () => graph(USER_TEAMS, { userId: owner.ari }), null)));
     }
   }
 

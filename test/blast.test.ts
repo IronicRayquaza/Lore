@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AtRiskItem as AtRiskItemSchema, type Decision } from '../packages/schema';
-import { blastRadius, workItemsFrom, type GraphRequest } from '../src/graph/blast';
+import { blastRadius, isTransientGraphError, workItemsFrom, type GraphRequest } from '../src/graph/blast';
 
 const PAGE = 'ari:cloud:confluence:c1:page/3833859';
 const ISSUE = 'ari:cloud:jira:c1:issue/66401';
@@ -76,6 +76,60 @@ describe('blast radius', () => {
     const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log });
     expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue']);
     expect(log).toHaveBeenCalledWith('blast radius: page people failed', expect.any(Error));
+  });
+
+  const unavailable = () =>
+    new Error('teamwork graph: Permission checks are temporarily unavailable. Please retry after a short delay.');
+
+  it('retries a lookup when the graph says permission checks are temporarily unavailable', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
+    let peopleCalls = 0;
+    const base = fakeGraph();
+    const graph = vi.fn<GraphRequest>(async (query, variables) => {
+      if (query.includes('confluencePageOwners') && peopleCalls++ === 0) throw unavailable();
+      return base(query, variables);
+    });
+    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
+    expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue', 'page owner', 'contributor', "owner's team"]);
+    expect(peopleCalls).toBe(2);
+    expect(sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up after two retries and keeps the other lookups', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
+    const log = vi.fn();
+    const graph = fakeGraph({ people: unavailable() });
+    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log, sleep });
+    expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue']);
+    expect(graph.mock.calls.filter(([q]) => q.includes('confluencePageOwners'))).toHaveLength(3);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([300, 900]);
+    expect(log).toHaveBeenLastCalledWith('blast radius: page people failed', expect.any(Error));
+  });
+
+  it('shares one retry budget across all lookups in a call', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
+    const graph = vi.fn<GraphRequest>(async () => {
+      throw unavailable();
+    });
+    const second = { ...pageSource, id: 'src2', ari: 'ari:cloud:confluence:c1:page/2', containerAri: 'ari:cloud:confluence:c1:page/2' };
+    await blastRadius(decision([pageSource, second]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
+    expect(sleep).toHaveBeenCalledTimes(4);
+    expect(graph).toHaveBeenCalledTimes(4 + 4); // 4 lookups (2 per page), plus 4 retries
+  });
+
+  it('does not retry errors that are not transient', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
+    const graph = fakeGraph({ people: new Error('Unknown type AtlassianUser') });
+    await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('treats unavailable, rate-limit and 5xx errors as transient', () => {
+    expect(isTransientGraphError(unavailable())).toBe(true);
+    expect(isTransientGraphError(new Error('teamwork graph: HTTP 503'))).toBe(true);
+    expect(isTransientGraphError(new Error('teamwork graph: HTTP 429'))).toBe(true);
+    expect(isTransientGraphError(new Error('teamwork graph: HTTP 403'))).toBe(false);
+    expect(isTransientGraphError(new Error('Unknown type AtlassianUser'))).toBe(false);
   });
 
   it('names the issue a Jira-comment decision was made in, with no graph call', async () => {
