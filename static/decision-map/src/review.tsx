@@ -84,7 +84,7 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
           </>
         ) : (
           <>
-            <p className="relation">Precedent isn&apos;t sure about this one. Is it a real decision?</p>
+            <p className="relation">Lore isn&apos;t sure about this one. Is it a real decision?</p>
             <Side decision={decision}>
               {replaces.length > 0 && (
                 <p>

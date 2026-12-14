@@ -9,7 +9,7 @@ import api, { permissions, route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import type Resolver from '@forge/resolver';
 import {
-  MARKER,
+  isDemoText,
   commentBody,
   issueRequest,
   pageRequest,
@@ -253,7 +253,7 @@ async function work(
   // again. Only things with our marker count as ours.
   if (!state.issueTypeId) {
     let project = await client.project(story.project.key);
-    if (project && !project.description?.includes(MARKER)) throw new Error('demo: the project key is taken');
+    if (project && !isDemoText(project.description)) throw new Error('demo: the project key is taken');
     if (!project) {
       await client.createProject(projectRequest(story.project, who.accountId));
       project = await client.project(story.project.key);
@@ -266,7 +266,7 @@ async function work(
   if (!state.spaceId) {
     if (deps.now() >= stopAt) return;
     const space = await client.space(story.space.key);
-    if (space && !space.description?.includes(MARKER)) throw new Error('demo: the space key is taken');
+    if (space && !isDemoText(space.description)) throw new Error('demo: the space key is taken');
     state.spaceId = (space ?? (await client.createSpace(spaceRequest(story.space)))).id;
     await save(state);
   }

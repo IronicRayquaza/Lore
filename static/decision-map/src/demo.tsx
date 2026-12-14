@@ -7,9 +7,9 @@ import type { DemoStatus } from '../../../src/ui/map-types';
 
 const NOTES = {
   exists:
-    'This site already has a Jira project LUMEN or a Confluence space LUMENENG, so nothing was created. Precedent never changes existing projects or spaces.',
+    'This site already has a Jira project LUMEN or a Confluence space LUMENENG, so nothing was created. Lore never changes existing projects or spaces.',
   forbidden:
-    'You need permission to create Jira projects and Confluence spaces, and Precedent must be installed in both. Ask a site admin to load the demo.',
+    'You need permission to create Jira projects and Confluence spaces, and Lore must be installed in both. Ask a site admin to load the demo.',
 };
 
 const pause = (seconds: number) => new Promise((done) => setTimeout(done, seconds * 1000));
@@ -61,7 +61,7 @@ export const NoDecisions = ({ status, onLoaded }: { status: DemoStatus | null; o
   return (
     <>
       <SectionMessage title="No decisions yet">
-        <p>Precedent adds decisions here as it finds them in Confluence pages and Jira comments.</p>
+        <p>Lore adds decisions here as it finds them in Confluence pages and Jira comments.</p>
       </SectionMessage>
       {now && now.phase !== 'unavailable' && (
         <section className="demo">

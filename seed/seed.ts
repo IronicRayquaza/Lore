@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
-  MARKER,
+  isDemoText,
   commentBody,
   issueRequest,
   pageRequest,
@@ -201,7 +201,7 @@ async function removeEarlierSeed(api: Client, s: Story, options: SeedOptions): P
 
   // Check everything before deleting anything.
   for (const f of found) {
-    if (!f.text?.includes(MARKER)) {
+    if (!isDemoText(f.text)) {
       throw new Error(`${f.name} exists but wasn't made by this script. Nothing was changed.`);
     }
   }

@@ -33,7 +33,7 @@ From the repo root:
 ## Good to know
 
 - Jira and Confluence show today's date on everything. The real date and owner are in the text of each page and comment.
-- Install Precedent first if you want it to pick up the content as it is created.
+- Install Lore first if you want it to pick up the content as it is created.
 - The IDs of everything created are saved in `seed/out/`, which git ignores. The eval (T13) uses them.
 
 ## Eval

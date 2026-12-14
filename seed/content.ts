@@ -3,7 +3,15 @@
 // same pages, issues and comments. Keep it free of Node and Forge imports.
 
 /** Marks demo content. The script and the app only touch what carries it. */
-export const MARKER = 'Demo data made by the Precedent seed script.';
+export const MARKER = 'Demo data made by the Lore seed script.';
+
+/** The marker from before the app was renamed to Lore, still on sites seeded earlier. */
+export const OLD_MARKER = 'Demo data made by the Precedent seed script.';
+
+/** Whether a space or project description says the demo made it, under either name. */
+export function isDemoText(text: string | undefined): boolean {
+  return !!text && (text.includes(MARKER) || text.includes(OLD_MARKER));
+}
 
 /** The parts of a story item that end up on the page or in the comment. */
 export interface ItemText {

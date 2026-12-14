@@ -76,7 +76,7 @@ const BADGES: Record<DecisionState, Badge> = {
 
 const NO_DECISIONS: Badge = {
   title: 'No decisions',
-  tooltip: 'Precedent found no decisions on this page',
+  tooltip: 'Lore found no decisions on this page',
   icon: GREY,
 };
 

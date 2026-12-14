@@ -29,7 +29,7 @@ const App = () => {
         </SectionMessage>
       )}
       {linksChecked && reliesOn.length + madeHere.length === 0 && (
-        <Text>Precedent found no decisions for this work item.</Text>
+        <Text>Lore found no decisions for this work item.</Text>
       )}
       <Group title="This work relies on" lead="Decision" items={reliesOn} />
       <Group title="Decided in this work item" lead="Decision" items={madeHere} />

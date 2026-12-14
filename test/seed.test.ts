@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MARKER, commentBody, pageBody } from '../seed/content';
+import { MARKER, OLD_MARKER, commentBody, pageBody } from '../seed/content';
 import {
   STORY,
   checkStory,
@@ -129,6 +129,12 @@ describe('seed run', () => {
       'DELETE /rest/api/3/project/LUMEN?enableUndo=false',
       'POST /rest/api/3/project',
     ]);
+  });
+
+  it('still knows a seed made before the rename to Lore', async () => {
+    const site = fakeSite(OLD_MARKER);
+    await seed(config, STORY, { ...site.options, reset: true });
+    expect(site.writes()[0]).toMatchObject({ method: 'DELETE', path: '/wiki/rest/api/space/LUMENENG' });
   });
 
   it('waits and retries when rate limited', async () => {

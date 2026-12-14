@@ -11,7 +11,7 @@ const App = () => {
   return (
     <Box padding="space.200">
       <Stack space="space.300">
-        {data.items.length === 0 && <Text>Precedent found no decisions on this page.</Text>}
+        {data.items.length === 0 && <Text>Lore found no decisions on this page.</Text>}
         {data.items.map((item) => (
           <DecisionCard key={item.decision.id} item={item} lead="This page says" />
         ))}
