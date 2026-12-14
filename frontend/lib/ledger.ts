@@ -38,7 +38,7 @@ export interface Subject {
 
 export const DECISIONS = raw as Decision[];
 
-/** The sample decision that Precedent "isn't sure about". */
+/** The sample decision that Lore "isn't sure about". */
 const UNSURE = 'release-holiday';
 
 export const START = '2026-09-14';

@@ -27,11 +27,11 @@ export function Problem() {
   const section = useRef<HTMLElement>(null);
   const still = useReducedMotion();
   const { scrollYProgress } = useScroll({ target: section, offset: ['start end', 'end start'] });
-  const near = useTransform(scrollYProgress, [0, 1], still ? ['-10%', '-10%'] : ['12%', '-62%']);
-  const far = useTransform(scrollYProgress, [0, 1], still ? ['-4%', '-4%'] : ['2%', '-44%']);
+  const near = useTransform(scrollYProgress, [0, 1], still ? ['-10%', '-10%'] : ['4%', '-26%']);
+  const far = useTransform(scrollYProgress, [0, 1], still ? ['-4%', '-4%'] : ['-2%', '-18%']);
 
   return (
-    <section ref={section} className="mt-20 overflow-hidden bg-ink py-20 text-white md:mt-28 md:py-28">
+    <section ref={section} className="mt-20 overflow-hidden bg-ink py-16 text-white md:mt-28 md:py-20">
       <SectionHead className="gutter" title="Teams change their minds in comments, and the old page stays online.">
         <p>
           Someone writes a decision on a Confluence page. Two months later the team picks something else, in a comment on a
@@ -43,7 +43,7 @@ export function Problem() {
         </p>
       </SectionHead>
 
-      <div className="relative mt-16 mb-6 md:mt-24">
+      <div className="relative mt-14 mb-6 md:mt-16">
         <div className="space-y-4" aria-hidden="true">
           <Lane items={LANES[0] as Decision[]} x={near} />
           <Lane items={LANES[1] as Decision[]} x={far} />

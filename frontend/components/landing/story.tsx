@@ -8,23 +8,15 @@ import { StateLabel } from '../state-label';
 const STEPS = [
   {
     when: '14 September 2026',
-    text: 'Asha Rao writes a Confluence page: user sessions will be stored in the Postgres database.',
-  },
-  {
-    when: 'The weeks after',
-    text: 'Two Jira tickets are based on that page. LUMEN-1 makes the session table faster. LUMEN-2 clears old sessions out of it every night.',
+    text: 'Asha Rao writes a Confluence page: user sessions will be stored in the Postgres database. Two Jira tickets are based on it.',
   },
   {
     when: '20 November 2026',
-    text: 'Checkout is slow, and Ben Ortiz finds out why: Postgres can’t keep up with the sessions. In a comment on a third ticket, LUMEN-3, Ben writes that sessions are moving to Redis.',
+    text: 'Postgres can’t keep up, so Ben Ortiz writes in a comment on a third ticket that sessions are moving to Redis. Asha’s page still says Postgres, and both tickets are still open.',
   },
   {
-    when: 'Today',
-    text: 'Asha’s page still says Postgres. Both tickets are still open, for a table the team is about to stop using.',
-  },
-  {
-    when: 'What Precedent does about it',
-    text: 'Precedent reads Ben’s comment and connects it to Asha’s page. The page now shows that its decision was replaced, with a link to the comment, and both tickets are listed as work to check again.',
+    when: 'What Lore does about it',
+    text: 'Lore connects Ben’s comment to Asha’s page. The page is now labelled Superseded, which means a newer decision replaced it, and both tickets are listed as work to check again.',
   },
 ];
 
@@ -64,7 +56,7 @@ function Scene({ step }: { step: number }) {
   const [box, { w, h }] = useSize();
   const still = useReducedMotion();
   const move = { duration: still ? 0 : 0.8, ease: EASE };
-  const solved = step === 4;
+  const solved = step === 2;
 
   // Paths between the pieces, in the same proportions as their boxes below.
   const toTicket = (y: number) =>
@@ -81,9 +73,8 @@ function Scene({ step }: { step: number }) {
               d={toTicket(y)}
               stroke="#0c0c14"
               initial={{ pathLength: 0 }}
-              animate={{ pathLength: step >= 1 ? 1 : 0 }}
+              animate={{ pathLength: 1 }}
               transition={move}
-              style={{ opacity: step >= 1 ? 1 : 0 }}
             />
           ))}
           <motion.path
@@ -99,7 +90,7 @@ function Scene({ step }: { step: number }) {
 
       {/* Asha's page */}
       <motion.div
-        className="absolute top-[7%] left-[4%] h-[47%] w-[44%] [--corner:30px] md:[--corner:64px]"
+        className="absolute top-[7%] left-[4%] h-[57%] w-[44%] md:h-[47%] [--corner:30px] md:[--corner:64px]"
         initial={false}
         animate={{ rotate: step === 0 ? -1.5 : 0 }}
         transition={move}
@@ -116,7 +107,7 @@ function Scene({ step }: { step: number }) {
           <p className="mt-1 font-display text-sm leading-tight font-medium tracking-tight md:text-[clamp(1.2rem,1.65vw,2.1rem)]">
             Where we store user sessions
           </p>
-          <div className="mt-2 h-7 overflow-hidden md:mt-3">
+          <div className="mt-2 h-7 shrink-0 overflow-hidden md:mt-3">
             <motion.div initial={false} animate={{ y: solved ? 0 : -32 }} transition={{ ...move, delay: solved ? 0.5 : 0 }}>
               <StateLabel state="superseded" />
             </motion.div>
@@ -139,24 +130,21 @@ function Scene({ step }: { step: number }) {
       {[
         { id: 'LUMEN-1', title: 'Add an index to the session table', top: '8%' },
         { id: 'LUMEN-2', title: 'Nightly job to clear expired sessions', top: '34%' },
-      ].map((t, i) => (
-        <motion.div
+      ].map((t) => (
+        <div
           key={t.id}
           className="absolute left-[54%] h-[23%] w-[43%] md:left-[60%] md:w-[36%]"
           style={{ top: t.top }}
-          initial={false}
-          animate={{ x: step >= 1 ? '0%' : '125%' }}
-          transition={{ ...move, delay: step === 1 ? i * 0.12 : 0 }}
         >
           <Ticket id={t.id} title={t.title} flagged={solved} />
-        </motion.div>
+        </div>
       ))}
 
       {/* Ben's comment */}
       <motion.div
         className="absolute right-[4%] bottom-[6%] left-[18%] h-[26%] rounded-[10px] bg-ink p-3 text-white md:p-5"
         initial={false}
-        animate={{ y: step >= 2 ? '0%' : '140%' }}
+        animate={{ y: step >= 1 ? '0%' : '140%' }}
         transition={move}
       >
         <p className="text-xs text-lilac md:text-sm">Ben Ortiz, in a comment on LUMEN-3: Checkout is slow at peak traffic</p>
@@ -189,7 +177,7 @@ export function Story() {
     <section className="gutter section">
       <SectionHead title="Here is how one comment made a page and two tickets out of date.">
         <p>
-          Lumen Market is an online shop we made up to test Precedent. Its team needed a place to keep user sessions, the
+          Lumen Market is an online shop we made up to test Lore. Its team needed a place to keep user sessions, the
           record of who is signed in.
         </p>
       </SectionHead>
@@ -205,7 +193,7 @@ export function Story() {
               ref={(node) => {
                 items.current[i] = node;
               }}
-              className="flex min-h-[46svh] flex-col justify-center py-8 md:min-h-[92svh]"
+              className="flex min-h-[40svh] flex-col justify-center py-8 md:min-h-[72svh]"
             >
               <p
                 className={`display title-md transition-colors duration-500 ${step === i ? 'text-ink' : 'text-[#8d93ad]'}`}

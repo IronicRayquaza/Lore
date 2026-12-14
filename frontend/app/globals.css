@@ -138,7 +138,7 @@ button:not(:disabled) {
 }
 
 /*
- * The main button, only for trying Precedent or adding it to a site. White light on the left runs into lilac, with a pale rim.
+ * The main button, only for trying Lore or adding it to a site. White light on the left runs into lilac, with a pale rim.
  * Shadows are the Figma values; the 1px spread is the rim, which Figma's shadow includes.
  * --glow is the light around it: violet on pale grounds, white on dark or lilac.
  */

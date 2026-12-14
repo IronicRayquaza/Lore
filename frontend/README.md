@@ -1,4 +1,4 @@
-# Precedent website
+# Lore website
 
 The public site: a landing page, a playground with sample decisions, and a setup guide. Next.js, Tailwind and Framer Motion. It stands on its own and doesn't call Atlassian or any other service.
 

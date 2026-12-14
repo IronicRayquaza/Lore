@@ -19,7 +19,7 @@ function Confluence() {
   const [open, setOpen] = useState(true);
   return (
     <div className="rounded-[14px] bg-white p-6 md:min-h-[30rem] md:p-10">
-      <p className="quote font-medium">ADR-001: Where we store user sessions</p>
+      <p className="quote font-medium">Where we store user sessions</p>
       <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
         <span className="text-quiet">By Asha Rao</span>
         <button
@@ -136,7 +136,7 @@ function Agent() {
   return (
     <div className="rounded-[14px] bg-ink p-6 font-mono text-[0.9rem] leading-relaxed text-white md:p-9">
       <p>
-        <span className="text-lilac">&gt; </span>Check this plan with Precedent before I build it: we&apos;ll keep user sessions in
+        <span className="text-lilac">&gt; </span>Check this plan with Lore before I build it: we&apos;ll keep user sessions in
         Postgres, add an index to the session table, and run a nightly cleanup job.
       </p>
       <p className="mt-6">This plan follows a decision that was replaced.</p>

@@ -12,7 +12,7 @@ export function Logo() {
   return (
     <span className="flex items-center gap-2.5 font-display text-[1.45rem] leading-none font-semibold tracking-[-0.045em]">
       <Mark className="size-7" />
-      Precedent
+      Lore
     </span>
   );
 }

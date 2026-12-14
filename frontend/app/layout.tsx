@@ -10,12 +10,12 @@ const roboto = Roboto({ subsets: ['latin'], variable: '--font-roboto' });
 const slant = Roboto_Serif({ subsets: ['latin'], style: 'italic', weight: '300', variable: '--font-roboto-serif' });
 
 const description =
-  'Precedent finds the decisions in your Confluence pages and Jira comments, and shows when a newer one has replaced the one you are reading.';
+  'Lore finds the decisions in your Confluence pages and Jira comments, and shows when a newer one has replaced the one you are reading.';
 
 export const metadata: Metadata = {
-  title: { default: 'Precedent: know which team decision still stands', template: '%s | Precedent' },
+  title: { default: 'Lore: know which team decision still stands', template: '%s | Lore' },
   description,
-  openGraph: { title: 'Precedent: know which team decision still stands', description, type: 'website', siteName: 'Precedent' },
+  openGraph: { title: 'Lore: know which team decision still stands', description, type: 'website', siteName: 'Lore' },
 };
 export const viewport: Viewport = { themeColor: '#eaf2fb' };
 

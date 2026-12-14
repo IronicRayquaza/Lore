@@ -8,7 +8,7 @@ import { REPO_URL } from '@/lib/site';
 import { Logo } from './logo';
 
 const LINKS = [
-  ['/how-it-works', 'How Precedent works'],
+  ['/how-it-works', 'How Lore works'],
   ['/playground', 'Try the playground'],
 ] as const;
 
@@ -53,7 +53,7 @@ export function SiteHeader() {
       onFocus={() => setAway(false)}
     >
       <div className="gutter flex h-[72px] items-center justify-between">
-        <Link href="/" aria-label="Precedent, home page" onClick={() => setOpen(false)}>
+        <Link href="/" aria-label="Lore, home page" onClick={() => setOpen(false)}>
           <Logo />
         </Link>
         <nav aria-label="Main" className="hidden gap-9 font-display font-medium md:flex">

@@ -2,6 +2,14 @@ import Link from 'next/link';
 import { listSubjects } from '@/lib/ledger';
 import { DecisionMap } from '../decision-map';
 import { SectionHead } from '../section-head';
+import { StateLabel } from '../state-label';
+
+/** The app's own labels, in plain words. */
+const LABELS = [
+  ['current', 'This decision stands today.'],
+  ['superseded', 'A newer decision replaced this one.'],
+  ['contested', 'Two decisions disagree, and nobody has settled it yet.'],
+] as const;
 
 const PICKED = [
   {
@@ -22,7 +30,7 @@ const PICKED = [
   {
     subject: 'public API rate limit',
     name: 'How many requests partners can make',
-    result: 'These two disagree, and nobody has settled it. Precedent shows both and asks the team to choose.',
+    result: 'These two disagree, and nobody has settled it. Lore marks both as Contested and asks the team to choose.',
   },
 ];
 
@@ -43,6 +51,16 @@ export function SmallMap() {
           who wrote it.
         </p>
       </SectionHead>
+      <ul className="mb-6 flex flex-col gap-x-9 gap-y-3 md:flex-row md:flex-wrap">
+        {LABELS.map(([state, text]) => (
+          <li key={state} className="flex items-center gap-3">
+            <span className="shrink-0">
+              <StateLabel state={state} />
+            </span>
+            {text}
+          </li>
+        ))}
+      </ul>
       <DecisionMap rows={rows} />
       <p className="mt-8 md:text-right">
         <Link href="/playground" className="link title-sm">

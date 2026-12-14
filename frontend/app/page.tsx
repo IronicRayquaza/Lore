@@ -1,7 +1,7 @@
+import { BeforeYouAdd } from '@/components/landing/before-you-add';
 import { Hero } from '@/components/landing/hero';
 import { Places } from '@/components/landing/places';
 import { Problem } from '@/components/landing/problem';
-import { ShortSteps } from '@/components/landing/short-steps';
 import { SmallMap } from '@/components/landing/small-map';
 import { Story } from '@/components/landing/story';
 
@@ -13,7 +13,7 @@ export default function Landing() {
       <Story />
       <SmallMap />
       <Places />
-      <ShortSteps />
+      <BeforeYouAdd />
     </>
   );
 }

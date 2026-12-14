@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { CopyBlock } from '@/components/copy-block';
 import { FourWays } from '@/components/four-ways';
@@ -7,14 +8,14 @@ import { SectionHead } from '@/components/section-head';
 import { INSTALL_URL } from '@/lib/site';
 
 export const metadata: Metadata = {
-  title: 'How Precedent works',
-  description: 'What happens after your team writes a decision, and how to set Precedent up in Confluence, Jira and Claude Code.',
+  title: 'How Lore works',
+  description: 'What happens after your team writes a decision, and how to set Lore up in Confluence, Jira and Claude Code.',
 };
 
 const COMMAND =
-  'claude mcp add --transport http precedent https://mcp.atlassian.com/forge/607b1e8b-fd51-4359-8a8d-f3226d31859a';
+  'claude mcp add --transport http lore https://mcp.atlassian.com/forge/607b1e8b-fd51-4359-8a8d-f3226d31859a';
 const PROMPT =
-  "Check this plan with Precedent before I build it: we'll keep user sessions in Postgres, add an index to the session table, and run a nightly cleanup job.";
+  "Check this plan with Lore before I build it: we'll keep user sessions in Postgres, add an index to the session table, and run a nightly cleanup job.";
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -40,6 +41,22 @@ function Steps({ items }: { items: Array<{ title: string; body: ReactNode }> }) 
   );
 }
 
+function Agreement() {
+  return (
+    <p>
+      By installing Lore you agree to the{' '}
+      <Link href="/terms" className="link">
+        terms and conditions
+      </Link>{' '}
+      and the{' '}
+      <Link href="/privacy" className="link">
+        privacy policy
+      </Link>
+      .
+    </p>
+  );
+}
+
 const FIXES = [
   [
     'The Decision Map stays empty',
@@ -53,18 +70,18 @@ const FIXES = [
     'Your site isn’t in the list when you sign in from Claude Code',
     'Ask a site admin to turn on access for your site, then sign in again.',
   ],
-  ['Precedent’s tools are missing in Claude Code', 'Check that access is still turned on for your site, then restart Claude Code.'],
+  ['Lore’s tools are missing in Claude Code', 'Check that access is still turned on for your site, then restart Claude Code.'],
 ] as const;
 
 export default function HowItWorks() {
   return (
     <>
       <section className="gutter grid gap-x-8 gap-y-7 pt-8 md:grid-cols-12 md:pt-14">
-        <h1 className="display title-xl md:col-span-12 md:max-w-[26ch]">How Precedent finds decisions and keeps them up to date.</h1>
+        <h1 className="display title-xl md:col-span-12 md:max-w-[26ch]">How Lore finds decisions and keeps them up to date.</h1>
         <div className="md:col-span-5 md:col-start-8">
           <p className="lead">
             The first half of this page explains what happens after someone writes a decision. The second half shows you how
-            to set Precedent up.
+            to set Lore up.
           </p>
           <p className="mt-5 flex flex-wrap gap-x-7 gap-y-2 font-display font-medium">
             <a href="#finding" className="link">
@@ -80,7 +97,7 @@ export default function HowItWorks() {
       <div id="finding">
         <Part title="It looks for sentences where the team settled something.">
           <p>
-            Precedent reads each Confluence page when it is written or edited, and each new comment on a Jira ticket. Most of
+            Lore reads each Confluence page when it is written or edited, and each new comment on a Jira ticket. Most of
             that text contains no decision, so it keeps nothing. Questions, ideas and status updates are left out.
           </p>
           <p>
@@ -111,11 +128,11 @@ export default function HowItWorks() {
 
       <Part title="It lists the work that still follows the old decision.">
         <p>
-          When a decision is replaced, Precedent looks at the page it was written on and follows its links to Jira tickets.
+          When a decision is replaced, Lore looks at the page it was written on and follows its links to Jira tickets.
           Those tickets may be based on something that is no longer true, so it lists them for someone to check.
         </p>
       </Part>
-      <Part title="Precedent never edits what your team wrote.">
+      <Part title="Lore never edits what your team wrote.">
         <p>
           If it isn&apos;t sure that something is a decision, or two decisions disagree, it asks a person on the Decision Map.
           The answer is saved and shown to everyone.
@@ -128,7 +145,7 @@ export default function HowItWorks() {
       </Part>
       <Part title="The app runs on Atlassian’s own platform.">
         <p>
-          Precedent has no server of its own. The app and its database run on Atlassian&apos;s platform, and it uses the AI
+          Lore has no server of its own. The app and its database run on Atlassian&apos;s platform, and it uses the AI
           model that Atlassian provides to apps. If you connect a coding agent, the answers it asks for are sent to that
           agent. This is off until a site admin turns it on.
         </p>
@@ -136,11 +153,15 @@ export default function HowItWorks() {
 
       <div id="set-up" className="mt-24 bg-white py-20 md:mt-32 md:py-28">
         <section className="gutter">
-          <SectionHead title="Set up Precedent on your Atlassian site.">
+          <SectionHead title="Set up Lore on your Atlassian site.">
+            {!INSTALL_URL && (
+              <p>Lore can&apos;t be installed yet. The install link will appear in step 1 when it&apos;s ready.</p>
+            )}
             <p className="title-sm">What you need before you start</p>
             <ul className="space-y-2">
               <li>An Atlassian Cloud site with Confluence and Jira</li>
               <li>Permission to install apps on that site</li>
+              <li>Rovo turned on for the site, if you want to ask the Lore agent or connect Claude Code</li>
               <li>For the sample content, permission to create Jira projects and Confluence spaces</li>
             </ul>
           </SectionHead>
@@ -150,6 +171,7 @@ export default function HowItWorks() {
                   title: 'Install the app',
                   body: INSTALL_URL ? (
                     <>
+                      <Agreement />
                       <p>Open the install link, choose your site and approve the permissions.</p>
                       <a href={INSTALL_URL} className="btn">
                         <span>Open the install link</span>
@@ -157,10 +179,13 @@ export default function HowItWorks() {
                       </a>
                     </>
                   ) : (
-                    <p>
-                      Open the install link, choose your site and approve the permissions. The link will be added here before
-                      the app is released.
-                    </p>
+                    <>
+                      <p>
+                        The install link isn&apos;t ready yet. Once it&apos;s here, you&apos;ll open it, choose your site and
+                        approve the permissions.
+                      </p>
+                      <Agreement />
+                    </>
                   ),
                 },
                 {
@@ -172,13 +197,17 @@ export default function HowItWorks() {
                   body: (
                     <>
                       <p>
-                        To try it on sample content, press Load demo content. Precedent creates a Confluence space and a Jira
+                        To try it on sample content, press Load demo content. Lore creates a Confluence space and a Jira
                         project for Lumen Market, in your name. This takes about two minutes, and the first decisions appear a
                         few minutes later.
                       </p>
                       <p>
-                        To use your own content, keep working as usual. Precedent reads pages and comments that are written or
+                        To use your own content, keep working as usual. Lore reads pages and comments that are written or
                         edited after you install it.
+                      </p>
+                      <p>
+                        Older pages are not read until someone edits them. To add a decision from an old page, edit and
+                        publish that page.
                       </p>
                     </>
                   ),
@@ -198,7 +227,7 @@ export default function HowItWorks() {
                   title: 'Ask Rovo',
                   body: (
                     <p>
-                      Open Rovo, choose the Precedent agent and ask:{' '}
+                      Open Rovo, choose the Lore agent and ask:{' '}
                       <strong className="font-medium">What&apos;s our call on session storage?</strong>
                     </p>
                   ),
@@ -223,14 +252,14 @@ export default function HowItWorks() {
                           admin.atlassian.com
                         </a>{' '}
                         and choose your organization. Open Apps, then Sites, then your site, then Connected apps. Find
-                        Precedent and choose View app details. Under Tools, turn on Expose tools to MCP-compatible apps.
+                        Lore and choose View app details. Under Tools, turn on Expose tools to MCP-compatible apps.
                       </p>
                       <p>Rovo must be on for the site. If you reinstall the app, turn this on again.</p>
                     </>
                   ),
                 },
                 {
-                  title: 'Add Precedent to Claude Code',
+                  title: 'Add Lore to Claude Code',
                   body: (
                     <>
                       <p>Run this command in your terminal.</p>
@@ -242,7 +271,7 @@ export default function HowItWorks() {
                   title: 'Sign in to your site',
                   body: (
                     <p>
-                      Start Claude Code, type /mcp, choose precedent and sign in with your Atlassian account. Pick the site
+                      Start Claude Code, type /mcp, choose lore and sign in with your Atlassian account. Pick the site
                       where you installed the app.
                     </p>
                   ),

@@ -4,7 +4,7 @@ import { useMotionValueEvent, useReducedMotion, useScroll } from 'framer-motion'
 import Link from 'next/link';
 import { useCallback, useEffect, useRef } from 'react';
 import { foldSheet, svgPoints } from '@/lib/fold';
-import { ADD_URL, REPO_URL, VIDEO_URL } from '@/lib/site';
+import { ADD_LABEL, ADD_URL, HELP_URL, REPO_URL, VIDEO_URL } from '@/lib/site';
 import { Arrow } from './arrow';
 
 function TurningEdge() {
@@ -63,7 +63,7 @@ export function SiteFooter() {
             Find out which of your decisions <em className="font-slant font-light tracking-[-0.05em]">still stand.</em>
           </p>
           <Link href={ADD_URL} className="btn mt-8">
-            <span>Add Precedent to your Atlassian site</span>
+            <span>{ADD_LABEL}</span>
             <Arrow />
           </Link>
         </div>
@@ -72,7 +72,7 @@ export function SiteFooter() {
             Try the playground
           </Link>
           <Link className="hover:underline" href="/how-it-works">
-            How Precedent works
+            How Lore works
           </Link>
           <Link className="hover:underline" href="/how-it-works#set-up">
             Set it up on your site
@@ -87,11 +87,26 @@ export function SiteFooter() {
               Read the code on GitHub
             </a>
           )}
+          {HELP_URL && (
+            <a className="hover:underline" href={HELP_URL}>
+              Get help or report a problem
+            </a>
+          )}
         </nav>
-        <p className="border-t border-ink/25 pt-5 text-[0.95rem] md:col-span-12 md:mt-6">
-          Made by Satyam Singh and Pratham Singh for Codegeist 2026. Lumen Market and everyone in it are made up. Precedent
-          is not an Atlassian product.
-        </p>
+        <div className="flex flex-col gap-x-8 gap-y-4 border-t border-ink/25 pt-5 text-[0.95rem] md:col-span-12 md:mt-6 md:flex-row md:justify-between">
+          <p>
+            Made by Satyam Singh and Pratham Singh for Codegeist 2026. Lumen Market and everyone in it are made up. Lore
+            is not an Atlassian product.
+          </p>
+          <p className="flex shrink-0 gap-x-6">
+            <Link className="hover:underline" href="/privacy">
+              Privacy policy
+            </Link>
+            <Link className="hover:underline" href="/terms">
+              Terms and conditions
+            </Link>
+          </p>
+        </div>
       </div>
     </footer>
   );

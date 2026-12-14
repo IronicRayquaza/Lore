@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { checkPlan, isMain, keep, listSubjects, longDate, matches, sentence, type Choices, type Finding, type Shown } from '@/lib/ledger';
+import { ADD_LABEL, ADD_URL } from '@/lib/site';
 import { Arrow } from '../arrow';
 import { DecisionMap } from '../decision-map';
 import { SectionHead } from '../section-head';
@@ -18,7 +19,7 @@ const FILTERS = [
   [
     'review',
     'Show decisions waiting for a person',
-    'Precedent needs an answer on these. Open one and choose, or say whether it is a real decision.',
+    'Lore needs an answer on these. Open one and choose, or say whether it is a real decision.',
   ],
 ] as const;
 type Filter = (typeof FILTERS)[number][0];
@@ -27,7 +28,7 @@ const KEY = [
   ['current', 'bg-lilac', 'This decision stands today.'],
   ['superseded', 'bg-white', 'A newer decision replaced this one.'],
   ['contested', 'hatch', 'Another decision says something different, and nobody has settled it yet.'],
-  ['review', 'bg-white outline-2 outline-dashed outline-ink', 'Precedent isn’t sure, so it is waiting for a person to confirm it.'],
+  ['review', 'bg-white outline-2 outline-dashed outline-ink', 'Lore isn’t sure, so it is waiting for a person to confirm it.'],
 ] as const;
 
 const TASKS = [
@@ -149,7 +150,7 @@ function Settle({ choices, setChoices }: { choices: Choices; setChoices: (next: 
     <section className="mt-24 bg-ink py-20 text-white md:mt-32 md:py-28" aria-labelledby="settle">
       <SectionHead id="settle" className="gutter" title="When two decisions disagree, a person chooses.">
         <p>
-          Ben wrote that partners can make 100 requests a minute. Dana told those partners they can make 600. Precedent
+          Ben wrote that partners can make 100 requests a minute. Dana told those partners they can make 600. Lore
           won&apos;t guess which one is right.
         </p>
         <p>
@@ -311,7 +312,8 @@ function CheckPlan({ choices }: { choices: Choices }) {
               Describe what you plan to build
             </label>
             <p id="plan-help" className="mt-1 text-quiet">
-              We filled in an example. Check it as it is, or replace it with your own plan.
+              We filled in an example. Check it as it is, or replace it with your own plan. The check looks for words from
+              the sample decisions, so a plan that uses other words may find nothing.
             </p>
           </div>
           <textarea
@@ -389,7 +391,7 @@ export function Playground() {
   return (
     <>
       <section className="gutter pt-8 md:pt-14">
-        <h1 className="display title-xl md:max-w-[26ch]">Try Precedent on the decisions of a made-up online shop.</h1>
+        <h1 className="display title-xl md:max-w-[26ch]">Try Lore on the decisions of a made-up online shop.</h1>
         <div className="mt-8 grid gap-x-8 gap-y-8 md:mt-12 md:grid-cols-12">
           <div className="lead space-y-4 md:col-span-5 md:pr-6">
             <p>
@@ -421,11 +423,11 @@ export function Playground() {
       <section className="gutter section pb-24 md:pb-32">
         <SectionHead title="The real app reads your own pages and comments.">
           <p>
-            This playground runs in your browser with sample decisions, and its plan check matches words. In Confluence and
-            Jira, Precedent uses an AI model to find the decisions your team writes, and links each one to its source.
+            This playground runs in your browser with sample decisions. In Confluence and
+            Jira, Lore uses an AI model to find the decisions your team writes, and links each one to its source.
           </p>
-          <Link href="/how-it-works#set-up" className="btn mt-3">
-            <span>Set it up on your own site</span>
+          <Link href={ADD_URL} className="btn mt-3">
+            <span>{ADD_LABEL}</span>
             <Arrow />
           </Link>
         </SectionHead>

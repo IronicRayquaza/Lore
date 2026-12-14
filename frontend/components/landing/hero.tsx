@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ADD_URL } from '@/lib/site';
+import { ADD_LABEL, ADD_URL } from '@/lib/site';
 import { Arrow } from '../arrow';
 import { TurningSheet } from '../turning-sheet';
 
@@ -24,7 +24,7 @@ export function Hero() {
       <div className="mt-8 grid gap-x-8 gap-y-10 md:mt-[clamp(2rem,6vh,4.5rem)] md:grid-cols-12">
         <div className="md:col-span-5 md:pr-6">
           <p className="lead">
-            Precedent is an app for Confluence and Jira. It finds the decisions your team writes down in pages and comments,
+            Lore is an app for Confluence and Jira. It finds the decisions your team writes down in pages and comments,
             and tells you when a newer one has replaced the one you are reading.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-x-7 gap-y-4">
@@ -33,7 +33,7 @@ export function Hero() {
               <Arrow />
             </Link>
             <Link href={ADD_URL} className="link font-display font-medium">
-              Add it to your Atlassian site
+              {ADD_LABEL}
             </Link>
           </div>
         </div>

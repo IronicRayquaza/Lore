@@ -140,7 +140,7 @@ function Detail({ row, full, onKeep, onReject }: { row: MapRow } & Pick<Props, '
               )}
               {d.state === 'review' && onKeep && onReject && (
                 <div className="mt-2">
-                  <p className="mb-3">Precedent isn&apos;t sure about this one. Is it a real decision?</p>
+                  <p className="mb-3">Lore isn&apos;t sure about this one. Is it a real decision?</p>
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     <button type="button" className="btn-ink" onClick={() => onKeep(d)}>
                       <span>Yes, it is a decision</span>
