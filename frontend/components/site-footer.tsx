@@ -2,15 +2,20 @@
 // The page itself is the last sheet: its corner turns as you reach the footer.
 import { useMotionValueEvent, useReducedMotion, useScroll } from 'framer-motion';
 import Link from 'next/link';
-import { useCallback, useEffect, useRef } from 'react';
-import { foldSheet, svgPoints } from '@/lib/fold';
+import { useCallback, useEffect, useId, useRef } from 'react';
+import { fitBlur, foldSheet, svgPoints } from '@/lib/fold';
 import { ADD_LABEL, ADD_URL, HELP_URL, REPO_URL, VIDEO_URL } from '@/lib/site';
 import { Arrow } from './arrow';
+
+const SHADE_BLUR = 22;
 
 function TurningEdge() {
   const box = useRef<HTMLDivElement>(null);
   const paper = useRef<SVGPolygonElement>(null);
   const flap = useRef<SVGPolygonElement>(null);
+  const shade = useRef<SVGPolygonElement>(null);
+  const soft = useRef<SVGFilterElement>(null);
+  const id = useId();
   const still = useReducedMotion();
   const { scrollYProgress } = useScroll({ target: box, offset: ['start end', 'end 45%'] });
 
@@ -30,7 +35,10 @@ function TurningEdge() {
         { x: 0, y: h },
       ];
       paper.current?.setAttribute('points', svgPoints(fold?.keep ?? whole));
-      flap.current?.setAttribute('points', fold ? svgPoints(fold.flap) : '');
+      const points = fold ? svgPoints(fold.flap) : '';
+      flap.current?.setAttribute('points', points);
+      shade.current?.setAttribute('points', points);
+      if (fold && soft.current) fitBlur(soft.current, fold.flap, SHADE_BLUR);
     },
     [still],
   );
@@ -46,8 +54,14 @@ function TurningEdge() {
   return (
     <div ref={box} className="h-[22vw] max-h-[340px] min-h-[150px]" aria-hidden="true">
       <svg className="h-full w-full overflow-visible">
+        <defs>
+          <filter ref={soft} id={`${id}-soft`} filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+            <feGaussianBlur stdDeviation={SHADE_BLUR} />
+          </filter>
+        </defs>
         <polygon ref={paper} fill="#eaf2fb" />
-        <polygon ref={flap} fill="#f7f7ff" style={{ filter: 'drop-shadow(0 14px 22px rgb(43 42 99 / 0.25))' }} />
+        <polygon ref={shade} fill="#2b2a63" opacity="0.25" filter={`url(#${id}-soft)`} transform="translate(0 14)" />
+        <polygon ref={flap} fill="#f7f7ff" />
       </svg>
     </div>
   );

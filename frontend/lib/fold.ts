@@ -66,5 +66,21 @@ export function foldSheet(w: number, h: number, p: Point): Fold | null {
 
 export const svgPoints = (points: Point[]) => points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
+/**
+ * Fits an SVG blur filter around a shape, with room for the soft edge. Shadows use
+ * SVG filters because Safari ignores CSS ones, such as blur(), on shapes inside an SVG.
+ */
+export function fitBlur(filter: SVGFilterElement, points: Point[], blur: number) {
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const room = blur * 3;
+  const left = Math.min(...xs) - room;
+  const top = Math.min(...ys) - room;
+  filter.setAttribute('x', left.toFixed(1));
+  filter.setAttribute('y', top.toFixed(1));
+  filter.setAttribute('width', (Math.max(...xs) + room - left).toFixed(1));
+  filter.setAttribute('height', (Math.max(...ys) + room - top).toFixed(1));
+}
+
 export const cssPolygon = (points: Point[]) =>
   `polygon(${points.map((p) => `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`).join(', ') || '0 0'})`;

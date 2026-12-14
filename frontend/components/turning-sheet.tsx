@@ -5,7 +5,9 @@
 import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from 'framer-motion';
 import { useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { cssPolygon, foldSheet, hold, svgPoints, type Point } from '@/lib/fold';
+import { cssPolygon, fitBlur, foldSheet, hold, svgPoints, type Point } from '@/lib/fold';
+
+const SHADE_BLUR = 14;
 
 interface Props {
   first: ReactNode;
@@ -21,6 +23,7 @@ export function TurningSheet({ first, second, turnLabel, backLabel, className = 
   const drawing = useRef<SVGSVGElement>(null);
   const flap = useRef<SVGPolygonElement>(null);
   const shade = useRef<SVGPolygonElement>(null);
+  const soft = useRef<SVGFilterElement>(null);
   const gradient = useRef<SVGLinearGradientElement>(null);
   const grip = useRef<HTMLDivElement>(null);
   const size = useRef({ w: 0, h: 0 });
@@ -35,7 +38,8 @@ export function TurningSheet({ first, second, turnLabel, backLabel, className = 
 
   const draw = useCallback(() => {
     const { w, h } = size.current;
-    if (!w || !sheet.current || !drawing.current || !flap.current || !shade.current || !gradient.current || !grip.current) return;
+    if (!w || !sheet.current || !drawing.current || !flap.current || !shade.current) return;
+    if (!soft.current || !gradient.current || !grip.current) return;
     const p = hold(w, h, { x: Math.max(x.get(), -w), y: y.get() });
     // Past the left edge the sheet is fully turned over, so it slides away whole.
     drawing.current.style.transform = `translateX(${Math.min(0, x.get() + w)}px)`;
@@ -47,6 +51,7 @@ export function TurningSheet({ first, second, turnLabel, backLabel, className = 
     flap.current.setAttribute('points', points);
     shade.current.setAttribute('points', points);
     if (fold) {
+      fitBlur(soft.current, fold.flap, SHADE_BLUR);
       gradient.current.setAttribute('x1', String(fold.mid.x));
       gradient.current.setAttribute('y1', String(fold.mid.y));
       gradient.current.setAttribute('x2', String(p.x));
@@ -172,8 +177,11 @@ export function TurningSheet({ first, second, turnLabel, backLabel, className = 
               <stop offset="0.5" stopColor="#f3f3fe" />
               <stop offset="1" stopColor="#dadaf8" />
             </linearGradient>
+            <filter ref={soft} id={`${id}-soft`} filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+              <feGaussianBlur stdDeviation={SHADE_BLUR} />
+            </filter>
           </defs>
-          <polygon ref={shade} fill="#2b2a63" opacity="0.28" style={{ filter: 'blur(14px)' }} transform="translate(8 12)" />
+          <polygon ref={shade} fill="#2b2a63" opacity="0.28" filter={`url(#${id}-soft)`} transform="translate(8 12)" />
           <polygon ref={flap} fill={`url(#${id})`} />
         </svg>
         <div
