@@ -163,12 +163,12 @@ describe('skill and manifest', () => {
     expect(list(mcp, 'tools')).toEqual(list(agent, 'actions'));
   });
 
-  const skill = readFileSync('skills/precedent/SKILL.md', 'utf8').replace(/\r\n/g, '\n');
+  const skill = readFileSync('skills/lore/SKILL.md', 'utf8').replace(/\r\n/g, '\n');
   const manifest = readFileSync('manifest.yml', 'utf8');
 
   it('has valid frontmatter and allows only actions that exist', () => {
     const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
-    expect(front).toContain('name: precedent\n');
+    expect(front).toContain('name: lore\n');
     expect((/description: (.*)/.exec(front)?.[1] ?? '').length).toBeLessThanOrEqual(1024);
     const tools = (/allowed-tools: (.*)/.exec(front)?.[1] ?? '').split(' ');
     expect(tools).toHaveLength(4);

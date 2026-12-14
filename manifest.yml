@@ -1,4 +1,6 @@
-# Precedent - Forge app manifest.
+# Lore - Forge app manifest. The app was first called Precedent: module keys
+# keep that name (precedent-*) on purpose, because changing a key breaks
+# installed sites. Only the names people see say Lore.
 # Owner: Member A. Other members change it only through a small PR that
 # touches just their module's section (see the Notion hub page).
 #
@@ -107,15 +109,15 @@ modules:
         function: ui-resolver
 
   # M7 agent and M8 MCP server (Member B): both use the same actions. The
-  # agent's know-how is in skills/precedent/SKILL.md; its prompt is only its role.
+  # agent's know-how is in skills/lore/SKILL.md; its prompt is only its role.
   rovo:agent:
     - key: precedent-agent
-      name: Precedent
+      name: Lore
       description: Knows which team decisions are current, what changed, and what that puts at risk.
       prompt: |
-        You are Precedent. You tell people which team decision is current, how it
+        You are Lore. You tell people which team decision is current, how it
         changed, and whether a plan goes against it. For any such question, use the
-        precedent skill and call its tools; never answer from memory. Always link
+        lore skill and call its tools; never answer from memory. Always link
         the source of every decision you mention. If a result has at-risk items,
         always list them. If a result has a note, follow it. If the tools find
         nothing or return an error, say so and never guess. You don't make
@@ -136,7 +138,7 @@ modules:
   rovo:skill:
     - key: precedent-skill
       source:
-        dir: skills/precedent
+        dir: skills/lore
       dependencies:
         tools:
           - get-current-decision
@@ -146,7 +148,7 @@ modules:
 
   rovo:mcp:
     - key: precedent-mcp
-      name: Precedent
+      name: Lore
       tools:
         - get-current-decision
         - get-decision-history

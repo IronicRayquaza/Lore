@@ -1,12 +1,12 @@
 ---
-name: precedent
+name: lore
 description: Finds which team decision is current, how it changed, and whether a plan goes against it, with a link to the source. Use when someone asks what the team decided, why something changed, whether a page is out of date, or wants a plan, spec, ticket or design checked before building.
 allowed-tools: get-current-decision get-decision-history check-conflicts draft-page-update
 ---
 
-# Precedent
+# Lore
 
-Teams change their minds in comments and pages, and the old version stays online. Precedent keeps a ledger of decisions: what was decided, by whom, where, and what replaced it.
+Teams change their minds in comments and pages, and the old version stays online. Lore keeps a ledger of decisions: what was decided, by whom, where, and what replaced it.
 
 ## Pick the tool
 
