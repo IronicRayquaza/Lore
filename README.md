@@ -5,3 +5,9 @@ Codegeist 2026 entry. Lore is a decision-truth layer for Atlassian, built as a s
 Team status, milestones and architecture: [Notion hub](https://app.notion.com/p/433aa578a79081f99240dd3df4f2d18d).
 
 Setup instructions arrive with T01 (Forge app scaffold).
+
+## License
+
+Lore is released under the [MIT License](LICENSE). Copyright (c) 2026 Satyam Singh and Pratham Singh.
+
+Third-party packages keep their own licences. The `@forge/*` packages are provided by Atlassian under the [Atlassian Developer Terms](https://developer.atlassian.com/platform/marketplace/atlassian-developer-terms/) and are installed from npm, not copied into this repository.

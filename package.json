@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Precedent: a decision-truth layer for Atlassian (Codegeist 2026, Forge app)",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.23.4"
   },
