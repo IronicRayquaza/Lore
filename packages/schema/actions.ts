@@ -158,6 +158,12 @@ export const GetBlastRadiusOutput = z.object({
   items: z.array(AtRiskItem),
   /** When the Teamwork Graph result was cached; null if fetched just now. */
   cachedAt: Timestamp.nullable(),
+  /**
+   * True when at least one Teamwork Graph lookup still failed after its
+   * retries, so items may be missing linked work, people or teams. Added
+   * 15 Dec (CONTRACT, agreed by both members); false by default.
+   */
+  incomplete: z.boolean().default(false),
 });
 export type GetBlastRadiusOutput = z.infer<typeof GetBlastRadiusOutput>;
 

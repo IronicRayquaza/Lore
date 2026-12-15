@@ -17,14 +17,13 @@ import {
   isCurrent,
   normalizeAlias,
   type ActionName,
-  type AtRiskItem,
   type Decision,
   type DecisionState,
   type Edge,
   type PrecedentActions,
   type Subject,
 } from '../../packages/schema';
-import { blastRadius } from '../graph/blast';
+import { blastRadius, type BlastResult } from '../graph/blast';
 import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
@@ -37,7 +36,7 @@ export interface LedgerActionDeps {
   /** Who is looking: decisions are shown only if their source can be opened. */
   canView?: CanView;
   /** What a superseded decision puts at risk (T19). */
-  blast?: (decision: Decision) => Promise<AtRiskItem[]>;
+  blast?: (decision: Decision) => Promise<BlastResult>;
   /** Where reviews record what they changed, so they can be undone. */
   reviewLog?: ReviewLog;
 }
@@ -297,7 +296,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           planExcerpt: excerpt.trim().slice(0, 500),
           current,
           supersededMatch: stale ?? null,
-          atRisk: stale ? await blast(stale) : [],
+          atRisk: stale ? (await blast(stale)).items : [],
         };
         const name = subject.canonicalName;
         const top = current.at(0);
@@ -410,7 +409,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     async getBlastRadius(input) {
       const { decisionId } = ACTION_SCHEMAS.getBlastRadius.input.parse(input);
       const decision = await getDecision(decisionId);
-      return output('getBlastRadius', { decisionId: decision.id, items: await blast(decision), cachedAt: null });
+      const { items, incomplete } = await blast(decision);
+      return output('getBlastRadius', { decisionId: decision.id, items, cachedAt: null, incomplete });
     },
 
     async listReviewQueue(input) {

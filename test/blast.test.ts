@@ -51,7 +51,7 @@ function fakeGraph(overrides: Partial<Record<'items' | 'people' | 'teams', unkno
 describe('blast radius', () => {
   it('collects linked issues, owners, contributors and owner teams for a page, without duplicates', async () => {
     const graph = fakeGraph();
-    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'key-1', log: () => {} });
+    const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'key-1', log: () => {} });
     expect(items.map((i) => [i.title, i.relation, i.hops])).toEqual([
       ['LUMEN-1 Add an index to the session table', 'linked issue', 1],
       ['LUMEN-2 Nightly job', 'linked issue', 1],
@@ -61,21 +61,24 @@ describe('blast radius', () => {
     ]);
     items.forEach((i) => AtRiskItemSchema.parse(i));
     expect(graph.mock.calls[0][1]).toEqual({ queryKey: 'key-1', queryParams: { id: PAGE } });
+    expect(incomplete).toBe(false);
   });
 
   it('skips linked issues until the persisted query key is set', async () => {
     const graph = fakeGraph();
-    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: '', log: () => {} });
+    const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: '', log: () => {} });
     expect(items.some((i) => i.kind === 'jira-issue')).toBe(false);
     expect(graph.mock.calls.some(([q]) => q.includes('customQuery'))).toBe(false);
+    expect(incomplete).toBe(false); // a skipped lookup isn't a failed one
   });
 
   it('keeps the rest when one lookup fails', async () => {
     const log = vi.fn();
     const graph = fakeGraph({ people: new Error('Unknown type AtlassianUser') });
-    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log });
+    const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log });
     expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue']);
     expect(log).toHaveBeenCalledWith('blast radius: page people failed', expect.any(Error));
+    expect(incomplete).toBe(true);
   });
 
   const unavailable = () =>
@@ -89,21 +92,23 @@ describe('blast radius', () => {
       if (query.includes('confluencePageOwners') && peopleCalls++ === 0) throw unavailable();
       return base(query, variables);
     });
-    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
+    const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
     expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue', 'page owner', 'contributor', "owner's team"]);
     expect(peopleCalls).toBe(2);
     expect(sleep).toHaveBeenCalledTimes(1);
+    expect(incomplete).toBe(false); // the retry worked, so nothing is missing
   });
 
   it('gives up after two retries and keeps the other lookups', async () => {
     const sleep = vi.fn<(ms: number) => Promise<void>>(async () => {});
     const log = vi.fn();
     const graph = fakeGraph({ people: unavailable() });
-    const items = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log, sleep });
+    const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log, sleep });
     expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue']);
     expect(graph.mock.calls.filter(([q]) => q.includes('confluencePageOwners'))).toHaveLength(3);
     expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([300, 900]);
     expect(log).toHaveBeenLastCalledWith('blast radius: page people failed', expect.any(Error));
+    expect(incomplete).toBe(true);
   });
 
   it('shares one retry budget across all lookups in a call', async () => {
@@ -112,9 +117,11 @@ describe('blast radius', () => {
       throw unavailable();
     });
     const second = { ...pageSource, id: 'src2', ari: 'ari:cloud:confluence:c1:page/2', containerAri: 'ari:cloud:confluence:c1:page/2' };
-    await blastRadius(decision([pageSource, second]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
+    const { items, incomplete } = await blastRadius(decision([pageSource, second]), { graph, pageWorkItemsKey: 'k', log: () => {}, sleep });
     expect(sleep).toHaveBeenCalledTimes(4);
     expect(graph).toHaveBeenCalledTimes(4 + 4); // 4 lookups (2 per page), plus 4 retries
+    expect(items).toEqual([]);
+    expect(incomplete).toBe(true); // empty because the graph failed, not because nothing is linked
   });
 
   it('does not retry errors that are not transient', async () => {
@@ -134,7 +141,7 @@ describe('blast radius', () => {
 
   it('names the issue a Jira-comment decision was made in, with no graph call', async () => {
     const graph = fakeGraph();
-    const items = await blastRadius(
+    const { items, incomplete } = await blastRadius(
       decision([{ id: 's', decisionId: 'd1', ari: COMMENT, containerAri: ISSUE, kind: 'jira-comment', version: null, url: 'https://x/browse/LUMEN-1?focusedCommentId=84900', title: 'LUMEN-1 Session index' }]),
       { graph, pageWorkItemsKey: 'k' },
     );
@@ -142,6 +149,7 @@ describe('blast radius', () => {
       { ari: ISSUE, kind: 'jira-issue', title: 'LUMEN-1 Session index', url: 'https://x/browse/LUMEN-1', relation: 'where it was decided', hops: 1 },
     ]);
     expect(graph).not.toHaveBeenCalled();
+    expect(incomplete).toBe(false);
   });
 
   it('ignores rows that are not work items', () => {

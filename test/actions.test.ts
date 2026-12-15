@@ -42,7 +42,7 @@ async function ledger() {
   const r600 = await add(rate.id, '600 requests per minute', '2026-12-01', { status: 'proposed' });
   await repo.addEdge({ fromId: r600.id, toId: r100.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.85 });
 
-  return { repo, actions: createLedgerActions(repo, { canView: allowAll, blast: async () => [] }), ids: { postgres, redis, r100, r600, sessions, rate } };
+  return { repo, actions: createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) }), ids: { postgres, redis, r100, r600, sessions, rate } };
 }
 
 describe('real action layer', () => {
@@ -149,7 +149,7 @@ describe('real action layer', () => {
     await add('Redis removes sessions after 30 minutes without activity', '2026-12-01');
     await repo.closeValidity(postgres.id, redis.validFrom);
     await repo.addEdge({ fromId: redis.id, toId: postgres.id, type: 'SUPERSEDES', classifiedBy: 'llm', confidence: 0.95 });
-    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => [] });
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) });
     const plan = "We'll keep user sessions in Postgres, add an index to the session table, and run a nightly cleanup job.";
     const verdict = async (input: { plan: string; subjects?: string[] }) => (await actions.checkConflicts(input)).findings.map((f) => f.verdict);
     expect(await verdict({ plan })).toEqual(['conflicts']);
@@ -196,6 +196,20 @@ describe('real action layer', () => {
     expect(subjectWords(subject('session cookies'))).toEqual(['session', 'cookies']);
   });
 
+  it('getBlastRadius says when the graph lookup was incomplete; checkConflicts keeps the items', async () => {
+    const { repo, ids } = await ledger();
+    const item = { ari: ISSUE, kind: 'jira-issue' as const, title: 'L-1', url: null, relation: 'linked issue', hops: 1 as const };
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [item], incomplete: true }) });
+    const out = await actions.getBlastRadius({ decisionId: ids.postgres.id });
+    expect(out).toMatchObject({ decisionId: ids.postgres.id, items: [item], incomplete: true });
+    const conflicts = await actions.checkConflicts({ plan: "We'll keep the session store in Postgres for now." });
+    expect(conflicts.findings[0]?.atRisk).toEqual([item]);
+    const fine = await createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) })
+      .getBlastRadius({ decisionId: ids.postgres.id });
+    expect(fine.incomplete).toBe(false);
+    expect(ACTION_SCHEMAS.getBlastRadius.output.parse({ decisionId: 'd', items: [], cachedAt: null }).incomplete).toBe(false);
+  });
+
   it('listSubjects and listReviewQueue match the contract', async () => {
     const { actions, ids } = await ledger();
     const subjects = await actions.listSubjects({});
@@ -214,7 +228,7 @@ describe('real action layer', () => {
   it('drafts a page update and posts it only when asked', async () => {
     const { repo, ids } = await ledger();
     const postPageComment = vi.fn(async () => ({ url: 'https://x/wiki/spaces/E/pages/1?focusedCommentId=9' }));
-    const actions = createLedgerActions(repo, { postPageComment, canView: allowAll, blast: async () => [] });
+    const actions = createLedgerActions(repo, { postPageComment, canView: allowAll, blast: async () => ({ items: [], incomplete: false }) });
 
     const draftOnly = await actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: PAGE, post: false });
     expect(draftOnly).toMatchObject({ posted: false, commentUrl: null });
@@ -277,7 +291,7 @@ describe('real action layer', () => {
       });
     }
     queries = 0;
-    const out = await createLedgerActions(repo, { canView: allowAll, blast: async () => [] }).listSubjects({});
+    const out = await createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) }).listSubjects({});
     expect(out.subjects).toHaveLength(12);
     expect(queries).toBeLessThanOrEqual(6);
   });
@@ -293,7 +307,7 @@ describe('real action layer', () => {
   it('reopen undoes reviews exactly, putting a settled contradiction back to Contested', async () => {
     const { repo, ids } = await ledger();
     const reviewLog = memoryReviewLog();
-    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => [], reviewLog });
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), reviewLog });
     const before = await actions.getCurrentDecision({ subject: 'rate limit' });
     expect(before.contested).toBe(true);
 
@@ -315,7 +329,7 @@ describe('real action layer', () => {
   it('reopen also undoes a reject and a confirm that closed an older decision', async () => {
     const { repo, ids } = await ledger();
     const reviewLog = memoryReviewLog();
-    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => [], reviewLog });
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), reviewLog });
     await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'reject' });
     await actions.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' });
     await undoReviews(repo, reviewLog);
@@ -330,7 +344,7 @@ describe('real action layer', () => {
 
     it('hides decisions from sources the viewer cannot open, everywhere', async () => {
       const { repo, ids } = await ledger();
-      const actions = createLedgerActions(repo, { canView: pageOnly, blast: async () => [] });
+      const actions = createLedgerActions(repo, { canView: pageOnly, blast: async () => ({ items: [], incomplete: false }) });
 
       expect((await actions.getCurrentDecision({ subject: 'session storage' })).current).toEqual([]);
       const history = await actions.getDecisionHistory({ subject: 'session storage' });
@@ -346,7 +360,7 @@ describe('real action layer', () => {
     it('leaves out subjects with nothing visible', async () => {
       const { repo } = await ledger();
       const nothing: CanView = async () => false;
-      expect((await createLedgerActions(repo, { canView: nothing, blast: async () => [] }).listSubjects({})).subjects).toEqual([]);
+      expect((await createLedgerActions(repo, { canView: nothing, blast: async () => ({ items: [], incomplete: false }) }).listSubjects({})).subjects).toEqual([]);
     });
   });
 

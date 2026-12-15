@@ -10,7 +10,9 @@
 //                      owners and contributors (curated), owners' teams (2 hops)
 //   Jira comment    -> the issue it was made in (from the ledger, no graph call)
 // Each lookup fails on its own: one broken query never empties the rest.
-// Transient graph errors are retried briefly first (see RETRY_WAITS_MS).
+// Transient graph errors are retried briefly first (see RETRY_WAITS_MS). A
+// lookup that still fails marks the result incomplete, so the page can say
+// "Couldn't check linked work right now" instead of "No linked work found".
 import api from '@forge/api';
 import type { AtRiskItem, Decision } from '../../packages/schema';
 import { parseSourceAri } from '../ingest/aris';
@@ -122,12 +124,19 @@ export function isTransientGraphError(error: unknown): boolean {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Promise<AtRiskItem[]> {
+export interface BlastResult {
+  items: AtRiskItem[];
+  /** True if a lookup still failed after its retries: items may be missing some. */
+  incomplete: boolean;
+}
+
+export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Promise<BlastResult> {
   const graph = deps.graph ?? graphAsUser;
   const key = deps.pageWorkItemsKey ?? process.env['TWG_PAGE_ISSUES_QUERY_KEY'];
   const log = deps.log ?? ((message, error) => console.warn(message, error));
   const sleep = deps.sleep ?? wait;
   let retriesLeft = RETRY_BUDGET;
+  let incomplete = false;
   const found: AtRiskItem[] = [];
 
   async function attempt<T>(what: string, run: () => Promise<T>, fallback: T): Promise<T> {
@@ -142,6 +151,7 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
           continue;
         }
         log(`blast radius: ${what} failed`, error);
+        incomplete = true;
         return fallback;
       }
     }
@@ -179,5 +189,5 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
   }
 
   const seen = new Set<string>();
-  return found.filter((i) => !seen.has(i.ari) && seen.add(i.ari)).slice(0, MAX_ITEMS);
+  return { items: found.filter((i) => !seen.has(i.ari) && seen.add(i.ari)).slice(0, MAX_ITEMS), incomplete };
 }

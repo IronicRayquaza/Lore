@@ -251,6 +251,7 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
         decisionId: id,
         items: ledger.atRisk[id] ?? [],
         cachedAt: null,
+        incomplete: false,
       });
     },
 
