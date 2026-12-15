@@ -19,6 +19,8 @@
   --color-lilac: #b7b7ed;
   --color-lilac-pale: #dedef8;
   --color-lilac-deep: #8583d3;
+  /* Accent for text: 6.7:1 on the tiles, readable at any size. */
+  --color-lilac-ink: #4f4cad;
   --color-line: #c5cfe2;
   --font-sans: var(--font-roboto), system-ui, sans-serif;
   --font-display: var(--font-geist), system-ui, sans-serif;
@@ -48,6 +50,13 @@ body {
 
 ::selection {
   background: var(--color-lilac);
+}
+
+/* On lilac grounds, such as the footer, lilac selection would vanish. */
+.bg-lilac ::selection,
+.bg-lilac::selection {
+  background: var(--color-ink);
+  color: #fff;
 }
 
 /* In the base layer, so a field that draws its own focus ring can turn this one off. */

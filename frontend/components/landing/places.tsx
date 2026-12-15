@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+"use client";
+import { motion } from "framer-motion";
+import { useState, type ReactNode } from "react";
 import { SectionHead } from "../section-head";
 
 function Place({
@@ -60,25 +62,75 @@ function Shot({
   );
 }
 
+/** One bento tile: words on top, the real screen under them. Tiles in a row share a height. */
+function Tile({
+  title,
+  text,
+  className = "",
+  children,
+}: {
+  title: string;
+  text: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`flex flex-col rounded-[14px] bg-white/55 p-5 md:p-8 ${className}`}>
+      <h3 className="display title-md text-lilac-ink">{title}</h3>
+      <p className="lead mt-3 max-w-[46ch]">{text}</p>
+      <div className="mt-6 flex flex-1 items-end justify-center">
+        <div className="w-full md:w-[78%]">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 /** One plain frame for every real screen, so they read as one set. */
 function Frame({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-[12px] border border-ink/10 bg-white">
+    <div className="overflow-hidden rounded-[12px] border border-lilac-deep bg-white">
       {children}
     </div>
   );
 }
 
 function Confluence() {
+  const [open, setOpen] = useState(true);
   return (
     <Frame>
-      <Shot
-        name="confluence-label-open"
-        alt="Lore's label on a Confluence page, opened. This page says main Postgres database. Replaced by Redis, decided 20 November 2026 by Ben Ortiz, with a link to the ticket LUMEN-3."
-        width={1385}
-        height={868}
-        phone={{ name: "confluence-label-open-phone", width: 916, height: 604 }}
-      />
+      <div className="relative">
+        <div className="hidden md:block">
+          <Shot
+            name="confluence-page"
+            alt="A Confluence page called Where we store user sessions. Under the title, Lore's label reads Decision: Superseded."
+            width={1385}
+            height={868}
+          />
+        </div>
+        <motion.div
+          className="max-md:[clip-path:none]! md:absolute md:inset-0"
+          initial={false}
+          animate={{ clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)" }}
+          transition={{ duration: 0.4, ease: [0.22, 0.8, 0.24, 1] }}
+          aria-hidden={!open}
+        >
+          <Shot
+            name="confluence-label-open"
+            alt="Lore's label, opened. This page says main Postgres database. Replaced by Redis, decided 20 November 2026 by Ben Ortiz, with a link to the ticket LUMEN-3."
+            width={1385}
+            height={868}
+            phone={{ name: "confluence-label-open-phone", width: 916, height: 604 }}
+          />
+        </motion.div>
+        {/* Sits exactly over the label in the picture. */}
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label="Decision: Superseded"
+          onClick={() => setOpen(!open)}
+          className="absolute top-[16.6%] left-[29.4%] hidden h-[7.4%] w-[22.4%] cursor-pointer rounded-[7px] ring-1 ring-lilac-deep transition-colors hover:bg-lilac/25 md:block"
+        />
+      </div>
     </Frame>
   );
 }
@@ -158,30 +210,35 @@ export function Places() {
         title="You see it where you already read and plan."
       />
 
-      <div className="gutter mt-10 grid gap-x-8 gap-y-16 md:mt-14 md:grid-cols-12">
-        <Place
-          className="md:col-span-8"
+      <div className="gutter mt-10 grid gap-5 md:mt-14 md:grid-cols-12">
+        <Tile
+          className="md:col-span-7"
           title="On a Confluence page"
-          text="A label under the page title tells you whether its decisions still stand. Open it to see what replaced them, who decided that, and where."
+          text="A label under the page title tells you whether its decisions still stand. Click it to see what replaced them, who decided that, and where."
         >
           <Confluence />
-        </Place>
-        <Place
-          className="md:col-span-4"
+        </Tile>
+        <Tile
+          className="md:col-span-5"
           title="On a Jira ticket"
           text="A panel lists the decisions the ticket depends on, and warns you when one of them has been replaced."
         >
           <Jira />
-        </Place>
-      </div>
-
-      <div className="gutter mt-20 md:mt-28">
-        <Place
-          title="On the Decision Map"
-          text="One page in Confluence shows every subject your team has decided on, with its full history and the work that may still follow an old choice. This is also where people settle decisions that disagree."
-        >
-          <MapPicture />
-        </Place>
+        </Tile>
+        <div className="grid items-center gap-x-8 gap-y-6 rounded-[14px] bg-white/55 p-5 md:col-span-12 md:grid-cols-12 md:p-8">
+          <div className="md:col-span-4">
+            <h3 className="display title-md text-lilac-ink">On the Decision Map</h3>
+            <p className="lead mt-3">
+              One page in Confluence shows every subject your team has decided
+              on, with its full history and the work that may still follow an
+              old choice. This is also where people settle decisions that
+              disagree.
+            </p>
+          </div>
+          <div className="md:col-span-8">
+            <MapPicture />
+          </div>
+        </div>
       </div>
 
       <div className="gutter mt-20 grid gap-x-8 gap-y-16 md:mt-28 md:grid-cols-12">

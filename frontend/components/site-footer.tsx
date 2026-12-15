@@ -109,7 +109,7 @@ export function SiteFooter() {
         </nav>
         <div className="flex flex-col gap-x-8 gap-y-4 border-t border-ink/25 pt-5 text-[0.95rem] md:col-span-12 md:mt-6 md:flex-row md:justify-between">
           <p>
-            Made by Satyam Singh and Pratham Singh for Codegeist 2026. Lumen Market and everyone in it are made up. Lore
+            Made by Team Last Word for Codegeist 2026. Lumen Market and everyone in it are made up. Lore
             is not an Atlassian product.
           </p>
           <p className="flex shrink-0 gap-x-6">
