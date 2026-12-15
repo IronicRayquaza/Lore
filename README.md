@@ -1,10 +1,139 @@
 # Lore
 
-Codegeist 2026 entry. Lore is a decision-truth layer for Atlassian, built as a single Forge app. It finds decisions in Confluence pages and Jira comments and tracks which later decision overrides which. It flags the work still built on an overturned decision, and it serves the current, cited decision to Rovo and to coding agents over MCP.
+**Know which team decision still stands.**
 
-Team status, milestones and architecture: [Notion hub](https://app.notion.com/p/433aa578a79081f99240dd3df4f2d18d).
+Teams change their minds in Jira comments while the old Confluence page stays online. Lore is an Atlassian Forge app that finds the decisions in your pages and comments, works out when a newer one replaces an older one, and warns people, Rovo and coding agents before they build on a decision that no longer holds.
 
-Setup instructions arrive with T01 (Forge app scaffold).
+Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Teams).
+
+- Website: https://lore-decisions.vercel.app
+- Try it in your browser, no install: https://lore-decisions.vercel.app/playground
+- How it works and setup guide: https://lore-decisions.vercel.app/how-it-works
+
+## What it does
+
+| Where | What you see |
+| --- | --- |
+| **Confluence page** | A label under the title says whether the page's decisions still stand: Current, Superseded, Contested or In review. Click it to see what replaced a decision, who decided and where. |
+| **Jira work item** | A Decisions panel lists the decisions the ticket depends on and flags any that were replaced. Open it from the apps button under the title. |
+| **Decision Map** | A full page in Confluence (Apps > Decision Map): every subject, its history, the work at risk from each overturned decision, and a review queue. |
+| **Rovo** | The Lore agent answers "what did we decide about X, and who changed it?" with links to the source page or comment. |
+| **Coding agents** | Through the Atlassian MCP server, an agent can check a plan against the team's decisions before it writes code. |
+
+Lore never edits your pages. When it is unsure, or two decisions disagree, it asks a person on the Decision Map. It can draft a note for an out-of-date page, and that note is posted as a comment only when someone clicks a second time.
+
+## How it works
+
+```
+Confluence page edits ─┐
+                       ├─> prefilter ─> extract ─> resolve subject ─> reconcile ─> ledger ─> label, panel, map, Rovo, MCP
+Jira comments ─────────┘    (free)      (LLM)      (aliases + LLM)   (per subject) (Forge SQL)
+                                                                                     │
+                                                         Teamwork Graph ─> work at risk (as the viewer)
+```
+
+1. **Capture.** Product triggers and an async queue pick up page edits and new Jira comments. An hourly backfill can also walk one space and one project.
+2. **Extract.** A free rule-based prefilter skips text with no decision in it. The rest goes to Forge LLMs (Claude Haiku), which return a schema-checked decision: subject, choice, rationale, owner, date and the exact quote.
+3. **Resolve and reconcile.** Each decision is matched to a subject (known aliases, word match, then one consolidation call). A serial reconcile job per subject compares it with the current decisions and labels the link SUPERSEDES, REFINES, REAFFIRMS or CONTRADICTS.
+4. **Ledger.** Decisions and their typed links live in Forge SQL as a small temporal graph. Nothing is deleted: a supersession closes the older decision's validity.
+5. **Blast radius.** For an overturned decision, Lore asks the Teamwork Graph for linked Jira work items, page owners, contributors and their teams, as the signed-in user, so people only see what they're allowed to see.
+6. **Surfaces.** One shared action layer (`src/actions`) serves the UI Kit label and panel, the Custom UI Decision Map, the Rovo agent and skill, and the MCP tools.
+
+Lore runs entirely on Atlassian's platform, with no server of its own. Its answers leave Atlassian only if a site admin turns on MCP access so a coding agent can ask for them.
+
+Measured on the labelled demo set (30 decisions, 5 non-decisions): extraction 94% precision and 100% recall, all 6 supersessions found, no reaffirmation mislabelled, and all 30 dates right (`npm run eval`).
+
+## Run it yourself
+
+### What you need
+
+- Node.js 22.23.4 or later
+- The Forge CLI: `npm install -g @forge/cli`, then `forge login`
+- An Atlassian Cloud site with Confluence, Jira and Rovo, where you can install apps. A [Forge demo site](https://developer.atlassian.com/platform/forge/) works well; free developer sites don't have Rovo.
+
+### Deploy
+
+```bash
+git clone https://github.com/IronicRayquaza/atlassian-submission.git
+cd atlassian-submission
+npm ci                      # installs packages and builds the Decision Map page
+forge register              # gives the app your own ID in manifest.yml
+forge deploy -e development
+forge install -e development --site your-site.atlassian.net --product confluence
+forge install -e development --site your-site.atlassian.net --product jira
+```
+
+Install Confluence first: it is the required product, and Jira joins the same installation, so pages and comments share one ledger.
+
+After changing the Decision Map (`static/decision-map`), run `npm run build` before `forge deploy`, or Forge deploys the old page.
+
+### Settings (Forge variables)
+
+Set them with `forge variables set -e development <NAME> <value>`, then deploy again so the app picks them up.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `LEDGER_SOURCE` | sample data | Set to `real` to read the ledger. Otherwise every surface shows built-in sample decisions. |
+| `LLM_ENABLED` | off | Set to `true` to let Lore find decisions with Forge LLMs. While it's off, nothing new is extracted. |
+| `LLM_DAILY_TOKEN_CAP` | `200000` | Most tokens Lore may use per site per day (UTC). |
+| `TWG_PAGE_ISSUES_QUERY_KEY` | none | Key of the persisted Teamwork Graph query that finds Jira work items linked from a page (see below). Without it, work at risk still lists owners, contributors and teams, but not linked work items. |
+| `BACKFILL_SPACE_KEY`, `BACKFILL_PROJECT_KEY` | none | One Confluence space and one Jira project to read from the start, one page an hour. Without them, Lore reads only pages and comments written or edited after install. |
+| `ADMIN_ACTION` | none | Maintenance, for development: `export:<id>`, `reset:<id>`, `relabel:<id>` or `reopen:<id>`. Runs once on the next five-minute check. See `src/ledger/admin.ts`. |
+
+**Cost.** Atlassian bills Forge LLM use to the app's developer, so keep `LLM_ENABLED` off until you need it. Loading the demo content uses about 60,000 to 80,000 tokens.
+
+**Teamwork Graph query.** Persisted query keys belong to one app, so register this Cypher query for your app and put its key in `TWG_PAGE_ISSUES_QUERY_KEY`:
+
+```
+MATCH (page:ConfluencePage {ari: $id})-[:content_entity_links_entity]->(item:JiraWorkItem) RETURN item
+```
+
+Teamwork Graph calls run only as the signed-in user, so work at risk is looked up when someone opens it, not in the background.
+
+### Try it on your site
+
+1. In Confluence, open **Apps > Decision Map** and press **Load demo content**. It creates the "Lumen Market Engineering" space and the LUMEN Jira project as you, with 30 decisions over three months. You need permission to create spaces and projects.
+2. Wait until the "Changed" filter shows 6 (about four minutes).
+3. Open "ADR-001: Where we store user sessions": the label says Superseded, because Redis replaced Postgres in a comment on LUMEN-3.
+4. Ask the Lore agent in Rovo: "What's our call on session storage, and who changed it?"
+
+To use Lore from a coding agent, see [`src/agent/MCP.md`](src/agent/MCP.md). The reusable agent skill is [`skills/lore/SKILL.md`](skills/lore/SKILL.md).
+
+## Develop
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm run lint        # eslint, then forge lint
+npm test            # vitest, about 280 tests, no network and no LLM calls
+npm run eval        # scores seed/recorded/ledger.json against seed/expected.json
+```
+
+Tests never call the real Forge LLM: `test/setup.ts` replaces it with a stub that throws. The eval scores a recorded ledger, because the engine's LLM runs only inside Forge. To record a new one, use `ADMIN_ACTION=export:<id>`, then `scripts/fetch-ledger.mjs`. The demo data and the eval are described in [`seed/README.md`](seed/README.md).
+
+CI runs the typecheck, lint, tests and eval on every push to main.
+
+### Layout
+
+| Path | What's there |
+| --- | --- |
+| `manifest.yml` | Forge modules and scopes. Module keys still say `precedent-*`, the app's first name, because renaming a key breaks installed sites. |
+| `packages/schema` | zod contract shared by every part: decisions, links, action inputs and outputs |
+| `src/ingest` | product events, backfill, the queue consumer and pipeline |
+| `src/extract` | prefilter, LLM extraction, token budget |
+| `src/resolve` | subject matching, consolidation, supersession and reconcile |
+| `src/ledger` | Forge SQL repository, migrations, admin actions |
+| `src/graph` | Teamwork Graph blast radius, with retries for brief outages |
+| `src/actions` | the shared action layer: current decision, history, plan check, review, page drafts |
+| `src/ui` | Confluence label, Jira panel, Decision Map backend, demo loader |
+| `static/decision-map` | Decision Map page (React, Atlassian Design System, Custom UI) |
+| `src/agent` | Rovo agent and MCP handlers, sample-data mock |
+| `skills/lore` | open agent skill describing when and how to use Lore's tools |
+| `seed` | Lumen Market demo data, expected answers, eval |
+| `test` | vitest suites |
+
+## Team
+
+Satyam Singh and Pratham Singh, for Codegeist 2026. Lumen Market and everyone in it are made up. Lore is not an Atlassian product.
 
 ## License
 
