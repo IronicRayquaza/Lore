@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { actions } from '../src/agent/actions';
 import { getAtRisk, getMapSubjects, getSubjectTimeline, relationsOf } from '../src/ui/decision-map';
 import { filterSubjects, type Filter } from '../static/decision-map/src/filter';
@@ -51,11 +51,20 @@ describe('decision map', () => {
   });
 
   it('lists the work at risk from a replaced decision', async () => {
-    const { items } = await getAtRisk('session-postgres');
+    const { items, incomplete } = await getAtRisk('session-postgres');
     expect(items.map((i) => i.title)).toEqual([
       expect.stringContaining('LUMEN-1'),
       expect.stringContaining('LUMEN-2'),
     ]);
+    expect(incomplete).toBe(false);
+  });
+
+  it('passes on that some linked work could not be checked', async () => {
+    const spy = vi.spyOn(actions, 'getBlastRadius').mockResolvedValueOnce({
+      decisionId: 'session-postgres', items: [], cachedAt: null, incomplete: true,
+    });
+    expect(await getAtRisk('session-postgres')).toEqual({ items: [], incomplete: true });
+    spy.mockRestore();
   });
 
   it('says a repeated relation once', async () => {

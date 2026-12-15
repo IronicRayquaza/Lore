@@ -3,6 +3,8 @@ import type { AtRiskItem } from '../../../packages/schema';
 import { sentence } from '../../../src/ui/format';
 import type { AtRisk, TimelineItem } from '../../../src/ui/map-types';
 import { PageUpdate } from './page-update';
+import SectionMessage from '@atlaskit/section-message';
+import Button from '@atlaskit/button/new';
 import { Failed, Loading, SourceLink } from './parts';
 import { useRemote } from './use-remote';
 
@@ -31,7 +33,15 @@ export const AtRiskPanel = ({ subject, item, sample }: { subject: string; item: 
       )}
       {remote.status === 'loading' && <Loading label="Loading work at risk" />}
       {remote.status === 'failed' && <Failed what="work at risk" retry={remote.retry} />}
-      {remote.status === 'ready' && remote.data.items.length === 0 && <p>No linked work found.</p>}
+      {remote.status === 'ready' && remote.data.incomplete && (
+        <SectionMessage
+          appearance="warning"
+          title={remote.data.items.length === 0 ? "Couldn't check linked work right now" : "Some linked work couldn't be checked"}
+        >
+          <Button onClick={remote.refresh}>Try again</Button>
+        </SectionMessage>
+      )}
+      {remote.status === 'ready' && !remote.data.incomplete && remote.data.items.length === 0 && <p>No linked work found.</p>}
       {remote.status === 'ready' &&
         KINDS.map(([kind, label]) => {
           const found = remote.data.items.filter((i) => i.kind === kind);
