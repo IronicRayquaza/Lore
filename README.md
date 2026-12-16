@@ -43,6 +43,16 @@ Lore runs entirely on Atlassian's platform, with no server of its own. Its answe
 
 Measured on the labelled demo set (30 decisions, 5 non-decisions): extraction 94% precision and 100% recall, all 6 supersessions found, no reaffirmation mislabelled, and all 30 dates right (`npm run eval`).
 
+## For Codegeist judges
+
+Install Lore from the private installation link in our Devpost submission. That is our running copy, so there is nothing to build or configure: it reads the real ledger, and Forge LLM use is billed to us, capped at 200,000 tokens per site per day.
+
+- You need an Atlassian Cloud site with Confluence, Jira and Rovo where you can install apps, and permission to create a Confluence space and a Jira project for the demo content.
+- Add Lore to Confluence first, then Jira, so pages and Jira comments share one ledger.
+- Then follow [Try it on your site](#try-it-on-your-site) below.
+
+The rest of this section is for running your own copy from the source code, for example after judging.
+
 ## Run it yourself
 
 ### What you need
@@ -90,12 +100,16 @@ MATCH (page:ConfluencePage {ari: $id})-[:content_entity_links_entity]->(item:Jir
 
 Teamwork Graph calls run only as the signed-in user, so work at risk is looked up when someone opens it, not in the background.
 
+To check the key works on your app: deploy after setting it, load the demo content, open the Decision Map, pick "Session store" and open the superseded Postgres decision. Work at risk should list LUMEN-1 and LUMEN-2. Without a working key it lists only people and teams, and a plan check says linked work items weren't checked.
+
 ### Try it on your site
 
-1. In Confluence, open **Apps > Decision Map** and press **Load demo content**. It creates the "Lumen Market Engineering" space and the LUMEN Jira project as you, with 30 decisions over three months. You need permission to create spaces and projects.
-2. Wait until the "Changed" filter shows 6 (about four minutes).
-3. Open "ADR-001: Where we store user sessions": the label says Superseded, because Redis replaced Postgres in a comment on LUMEN-3.
-4. Ask the Lore agent in Rovo: "What's our call on session storage, and who changed it?"
+1. In Confluence, open **Apps > Decision Map**. While the Map has no decisions it offers **Load demo content**, which creates the "Lumen Market Engineering" space (LUMENENG) and the LUMEN Jira project as you, with 30 decisions over three months. Keep the page open while it creates them. If the site already has a LUMEN project or a LUMENENG space, nothing is created: Lore never changes existing projects or spaces.
+2. Wait while Lore reads the new pages and comments. Creating the content takes a few minutes; reading it and working out which decisions replaced which takes longer, because links between decisions are worked out a minute or so after the decisions themselves. The Map updates by itself for ten minutes; after that, reload it.
+3. Open "ADR-001: Where we store user sessions": the label under the title says Superseded, because Redis replaced Postgres in a comment on LUMEN-3. Click it for the comment.
+4. Open LUMEN-1 in Jira and open the Decisions panel from the apps button under the title. (A Jira admin can choose "Show for all work items" in the panel's menu.)
+5. On the Decision Map, "Session store" shows work at risk: LUMEN-1 and LUMEN-2. "Public API rate limit" waits for review, because two decisions disagree.
+6. Ask the Lore agent in Rovo: "What's our call on session storage, and who changed it?"
 
 To use Lore from a coding agent, see [`src/agent/MCP.md`](src/agent/MCP.md). The reusable agent skill is [`skills/lore/SKILL.md`](skills/lore/SKILL.md).
 
@@ -104,7 +118,7 @@ To use Lore from a coding agent, see [`src/agent/MCP.md`](src/agent/MCP.md). The
 ```bash
 npm run typecheck   # tsc --noEmit
 npm run lint        # eslint, then forge lint
-npm test            # vitest, about 280 tests, no network and no LLM calls
+npm test            # vitest, over 330 tests, no network and no LLM calls
 npm run eval        # scores seed/recorded/ledger.json against seed/expected.json
 ```
 
