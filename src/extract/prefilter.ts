@@ -10,13 +10,29 @@ const CUES: RegExp[] = [
   /\b\d+\s*(?:requests?|calls?|%|percent|days?|weeks?|months?|years?|minutes?|seconds?|hours?)\b/i,
   /\b(?:ADR|RFC)[- ]?\d+/i,
   /\bstatus:?\s*(?:accepted|approved|superseded|deprecated)\b/i,
+  // "Redis is our session store", "Mailgun is now our email provider"
+  /\b(?:is|are)\s+(?:now\s+)?our\s+\w+/i,
+  // "starting Monday", "effective 1 January", "as of next week"
+  /\b(?:starting|effective|as of|from)\s+(?:today|tomorrow|now|next\s+\w+|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}\s+[a-z]+|(?:january|february|march|april|may|june|july|august|september|october|november|december)\b)/i,
 ];
 
-/** Minimum text worth sending; shorter text can't hold a decision with its reason. */
+/**
+ * Plain commitments short enough to fall under MIN_CHARS: "Decision: use
+ * Redis.", "We decided on Redis.", "Going with Mailgun." (Astra R07). Not
+ * "Agreed!" or "Sounds good": those name no choice.
+ */
+const SHORT_COMMITMENT =
+  /\b(?:decision:|decided|we(?:['’]ll| will)?\s+(?:use|go with|pick|adopt|switch to|move to|stay with|keep)|going with|settled on|switching to|moving to|standardi[sz]ing on)\s+\S/i;
+
+/** Minimum text worth sending without a short commitment; anything shorter is chatter. */
 const MIN_CHARS = 30;
+/** A short commitment still needs a choice after the verb. */
+const MIN_SHORT_WORDS = 3;
 
 export function mightContainDecision(text: string): boolean {
   const trimmed = text.trim();
-  if (trimmed.length < MIN_CHARS) return false;
+  if (trimmed.length < MIN_CHARS) {
+    return trimmed.split(/\s+/).length >= MIN_SHORT_WORDS && SHORT_COMMITMENT.test(trimmed);
+  }
   return CUES.some((cue) => cue.test(trimmed));
 }

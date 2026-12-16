@@ -6,8 +6,9 @@
 //   2. walk current decisions oldest first, and label each against the
 //      earlier current ones it hasn't been compared with (one Haiku call per
 //      decision that has unchecked pairs).
-// Every compared pair is marked in the jobs table, so a pair labelled
-// UNRELATED (which writes no edge) is never paid for twice.
+// Every pair the model labelled is marked in the jobs table, so a pair
+// labelled UNRELATED (which writes no edge) is never paid for twice. A pair
+// the answer left out is asked again on a later run, up to MAX_PAIR_TRIES.
 import type { Decision, Subject } from '../../packages/schema';
 import { BudgetRefusedError, type Budget } from '../extract/budget';
 import type { LedgerRepo } from '../ledger/repo';
@@ -65,10 +66,35 @@ async function pairChecked(repo: LedgerRepo, a: Decision, b: Decision): Promise<
   return (await repo.jobState(pairKey(a.id, b.id), 0)) !== null;
 }
 
-async function markChecked(repo: LedgerRepo, pairs: Array<[Decision, Decision]>): Promise<void> {
+async function markChecked(repo: LedgerRepo, pairs: Array<[Decision, Decision]>, note?: string): Promise<void> {
   for (const [a, b] of pairs) {
     const key = pairKey(a.id, b.id);
-    if (await repo.claimJob(key, 0)) await repo.finishJob(key, 0, { state: 'done' });
+    if (await repo.claimJob(key, 0)) await repo.finishJob(key, 0, { state: 'done', error: note });
+  }
+}
+
+/** How many answers in a row left a pair unlabelled before we stop asking. */
+export const MAX_PAIR_TRIES = 3;
+// Kept under "pair:" so job counts skip them and a ledger reset clears them.
+const missKey = (a: string, b: string) => `pair:miss:${pairKey(a, b).slice('pair:'.length)}`;
+
+async function missesOf(repo: LedgerRepo, a: Decision, b: Decision): Promise<number> {
+  let n = 0;
+  while (n < MAX_PAIR_TRIES && (await repo.jobState(missKey(a.id, b.id), n + 1)) !== null) n++;
+  return n;
+}
+
+/**
+ * Records that an answer left these pairs unlabelled. They stay unchecked, so
+ * a later run asks again, until MAX_PAIR_TRIES misses mark them checked for
+ * good: an answer that never comes shouldn't cost money forever.
+ */
+async function recordMisses(repo: LedgerRepo, pairs: Array<[Decision, Decision]>): Promise<void> {
+  for (const [a, b] of pairs) {
+    const tries = (await missesOf(repo, a, b)) + 1;
+    const key = missKey(a.id, b.id);
+    if (await repo.claimJob(key, tries)) await repo.finishJob(key, tries, { state: 'done' });
+    if (tries >= MAX_PAIR_TRIES) await markChecked(repo, [[a, b]], `no label after ${tries} tries`);
   }
 }
 
@@ -80,6 +106,9 @@ export async function reconcileSubject(subjectId: string, deps: ReconcileDeps): 
   const keep = await mergeDuplicates(repo, subject, result.merged);
   result.subjectId = keep.id;
 
+  // Pairs an answer left unlabelled in this run: asked again next run, not now,
+  // so a run always moves on and ends.
+  const missedNow = new Set<string>();
   while (result.calls < MAX_CALLS) {
     const current = (await repo.current(keep.id)).sort(
       (a, b) => a.validFrom.localeCompare(b.validFrom) || a.createdAt.localeCompare(b.createdAt),
@@ -90,7 +119,8 @@ export async function reconcileSubject(subjectId: string, deps: ReconcileDeps): 
     for (let i = 1; i < current.length && !next; i++) {
       const earlier: Decision[] = [];
       for (const e of current.slice(0, i)) {
-        if (!linked.has(pairKey(current[i].id, e.id)) && !(await pairChecked(repo, current[i], e))) earlier.push(e);
+        const key = pairKey(current[i].id, e.id);
+        if (!linked.has(key) && !missedNow.has(key) && !(await pairChecked(repo, current[i], e))) earlier.push(e);
       }
       if (earlier.length) next = { incoming: current[i], earlier: earlier.slice(-MAX_COMPARED) };
     }
@@ -112,7 +142,13 @@ export async function reconcileSubject(subjectId: string, deps: ReconcileDeps): 
     }
     result.calls += 1;
     result.applied.push(await applyLabels(repo, next.incoming, next.earlier, labels));
-    await markChecked(repo, next.earlier.map((e) => [next.incoming, e] as [Decision, Decision]));
+    // Only a pair the answer labelled (UNRELATED included) is checked for good.
+    const labelled = new Set(labels.map((l) => l.existingId));
+    const pairs = next.earlier.map((e) => [next.incoming, e] as [Decision, Decision]);
+    await markChecked(repo, pairs.filter(([, e]) => labelled.has(e.id)));
+    const missed = pairs.filter(([, e]) => !labelled.has(e.id));
+    for (const [a, b] of missed) missedNow.add(pairKey(a.id, b.id));
+    await recordMisses(repo, missed);
   }
   return { ...result, stopped: 'call limit reached' };
 }

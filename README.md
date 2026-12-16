@@ -77,7 +77,7 @@ Set them with `forge variables set -e development <NAME> <value>`, then deploy a
 | `LLM_ENABLED` | off | Set to `true` to let Lore find decisions with Forge LLMs. While it's off, nothing new is extracted. |
 | `LLM_DAILY_TOKEN_CAP` | `200000` | Most tokens Lore may use per site per day (UTC). |
 | `TWG_PAGE_ISSUES_QUERY_KEY` | none | Key of the persisted Teamwork Graph query that finds Jira work items linked from a page (see below). Without it, work at risk still lists owners, contributors and teams, but not linked work items. |
-| `BACKFILL_SPACE_KEY`, `BACKFILL_PROJECT_KEY` | none | One Confluence space and one Jira project to read from the start, one page an hour. Without them, Lore reads only pages and comments written or edited after install. |
+| `BACKFILL_SPACE_KEY`, `BACKFILL_PROJECT_KEY` | none | One Confluence space and one Jira project to read from the start, one page an hour. Without them, Lore reads only Confluence pages created or edited, and Jira comments posted, after install. Edits to an existing Jira comment are not read. |
 | `ADMIN_ACTION` | none | Maintenance, for development: `export:<id>`, `reset:<id>`, `relabel:<id>` or `reopen:<id>`. Runs once on the next five-minute check. See `src/ledger/admin.ts`. |
 
 **Cost.** Atlassian bills Forge LLM use to the app's developer, so keep `LLM_ENABLED` off until you need it. Loading the demo content uses about 60,000 to 80,000 tokens.

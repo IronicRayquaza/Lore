@@ -72,6 +72,24 @@ describe('classifier', () => {
     const llm = vi.fn<LlmChat>().mockResolvedValue(toolReply([{ pair: 1, relation: 'MAYBE', confidence: 2 }], 120));
     expect(await createClassifier(llm)('s', b, [a])).toEqual({ labels: [], tokens: 120 });
   });
+
+  it('drops out-of-range pairs and pairs labelled two different ways; keeps one of a repeat (R07)', async () => {
+    const { add } = await setup();
+    const a = await add('Postgres', '2026-09-14');
+    const b = await add('MySQL', '2026-10-01');
+    const c = await add('Redis', '2026-11-20');
+    const llm = vi.fn<LlmChat>().mockResolvedValue(
+      toolReply([
+        { pair: 1, relation: 'SUPERSEDES', confidence: 0.6 },
+        { pair: 1, relation: 'SUPERSEDES', confidence: 0.9 },
+        { pair: 2, relation: 'SUPERSEDES', confidence: 0.9 },
+        { pair: 2, relation: 'REAFFIRMS', confidence: 0.9 },
+        { pair: 7, relation: 'UNRELATED', confidence: 1 },
+      ]),
+    );
+    const { labels } = await createClassifier(llm)('s', c, [a, b]);
+    expect(labels).toEqual([{ existingId: a.id, relation: 'SUPERSEDES', confidence: 0.9 }]);
+  });
 });
 
 describe('applyLabels', () => {

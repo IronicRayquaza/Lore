@@ -79,6 +79,49 @@ describe('reconcileSubject', () => {
     expect(await repo.jobState(pairKey(b.id, a.id), 0)).toBe('done');
   });
 
+  it('retries only a pair the answer left out, a bounded number of times (R07)', async () => {
+    const { repo, budget, add } = setup();
+    const s = await repo.createSubject('session storage');
+    const postgres = await add(s.id, 'Postgres', '2026-09-14');
+    const mysql = await add(s.id, 'MySQL', '2026-10-01', { status: 'proposed' });
+    const redis = await add(s.id, 'Redis', '2026-11-20');
+    // MySQL > Postgres is labelled; Redis's answer covers Postgres but leaves MySQL out.
+    const answers: Record<string, { existingId: string; relation: Relation; confidence: number }[]> = {
+      MySQL: [{ existingId: postgres.id, relation: 'UNRELATED', confidence: 0.9 }],
+      Redis: [{ existingId: postgres.id, relation: 'UNRELATED', confidence: 0.9 }],
+    };
+    const classify = vi.fn<Classify>(async (_s, incoming) => ({ labels: answers[incoming.choice] ?? [], tokens: 100 }));
+
+    const first = await reconcileSubject(s.id, { repo, classify, budget });
+    // One call per decision, and no second try in the same run.
+    expect(first.calls).toBe(2);
+    expect(await repo.jobState(pairKey(redis.id, postgres.id), 0)).toBe('done');
+    expect(await repo.jobState(pairKey(redis.id, mysql.id), 0)).toBeNull();
+
+    // The next run asks again about the missing pair only.
+    await reconcileSubject(s.id, { repo, classify, budget });
+    expect(classify.mock.calls.at(-1)?.[2].map((d) => d.choice)).toEqual(['MySQL']);
+
+    // A later good answer repairs it, without a duplicate edge or another call.
+    answers.Redis = [{ existingId: mysql.id, relation: 'CONTRADICTS', confidence: 0.9 }];
+    await reconcileSubject(s.id, { repo, classify, budget });
+    const calls = classify.mock.calls.length;
+    await reconcileSubject(s.id, { repo, classify, budget });
+    expect(classify.mock.calls.length).toBe(calls);
+    expect((await repo.timeline(s.id)).edges.map((e) => e.type)).toEqual(['CONTRADICTS']);
+  });
+
+  it('gives up on a pair that is never labelled after three tries, so it stops costing money (R07)', async () => {
+    const { repo, budget, add } = setup();
+    const s = await repo.createSubject('session storage');
+    const a = await add(s.id, 'Postgres', '2026-09-14');
+    const b = await add(s.id, 'Redis', '2026-11-20');
+    const classify = vi.fn<Classify>(async () => ({ labels: [], tokens: 100 })); // unreadable every time
+    for (let run = 0; run < 5; run++) await reconcileSubject(s.id, { repo, classify, budget });
+    expect(classify).toHaveBeenCalledTimes(3);
+    expect(await repo.jobState(pairKey(b.id, a.id), 0)).toBe('done');
+  });
+
   it('treats pairs that already have an edge as labelled', async () => {
     const { repo, budget, add } = setup();
     const s = await repo.createSubject('payment provider');

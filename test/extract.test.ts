@@ -81,6 +81,22 @@ describe('prefilter', () => {
     expect(mightContainDecision('Thanks!')).toBe(false);
     expect(mightContainDecision('Thanks Ben, that looks good to me. Nice work everyone today.')).toBe(false);
   });
+
+  it('lets short, plain decisions through, but not short chatter (R07)', () => {
+    for (const text of [
+      'Decision: use Redis.',
+      'We decided on Redis.',
+      "We'll use Redis.",
+      'Going with Mailgun.',
+      'Redis is our session store starting Monday.',
+      'Mailgun is now our email provider.',
+    ]) {
+      expect(mightContainDecision(text), text).toBe(true);
+    }
+    for (const text of ['Redis?', 'Looks good, thanks.', 'Agreed!', 'Nice, thanks Ben.']) {
+      expect(mightContainDecision(text), text).toBe(false);
+    }
+  });
 });
 
 describe('signature line', () => {

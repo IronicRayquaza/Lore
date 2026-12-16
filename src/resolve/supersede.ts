@@ -112,10 +112,21 @@ export function createClassifier(llm: LlmChat = defaultChat, budget?: Budget): C
     const { args, tokens } = await callTool(llm, buildClassifyPrompt(subject, incoming, existing), TOOL_NAME, budget);
     const parsed = Labels.safeParse(args);
     if (!parsed.success) return { labels: [], tokens };
-    const labels = parsed.data.labels.flatMap((l) => {
-      const e = existing[l.pair - 1];
-      return e ? [{ existingId: e.id, relation: l.relation, confidence: l.confidence }] : [];
-    });
+    // One label per pair we asked about (Astra R07): a pair number we didn't
+    // send is ignored, a repeat keeps its most confident copy, and a pair
+    // labelled two different ways counts as unlabelled. Reconcile retries
+    // every pair left without a label.
+    const byPair = new Map<number, (typeof parsed.data.labels)[number] | 'conflicting'>();
+    for (const l of parsed.data.labels) {
+      if (!existing[l.pair - 1]) continue;
+      const seen = byPair.get(l.pair);
+      if (seen === undefined) byPair.set(l.pair, l);
+      else if (seen !== 'conflicting' && seen.relation !== l.relation) byPair.set(l.pair, 'conflicting');
+      else if (seen !== 'conflicting' && l.confidence > seen.confidence) byPair.set(l.pair, l);
+    }
+    const labels = [...byPair.entries()].flatMap(([pair, l]) =>
+      l === 'conflicting' ? [] : [{ existingId: existing[pair - 1]!.id, relation: l.relation, confidence: l.confidence }],
+    );
     return { labels, tokens };
   };
 }
