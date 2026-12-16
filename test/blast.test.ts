@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AtRiskItem as AtRiskItemSchema, type Decision } from '../packages/schema';
-import { blastRadius, isTransientGraphError, workItemsFrom, type GraphRequest } from '../src/graph/blast';
+import {
+  blastRadius,
+  isTransientGraphError,
+  workItemsFrom,
+  type GraphCache,
+  type GraphCacheEntry,
+  type GraphRequest,
+} from '../src/graph/blast';
 
 const PAGE = 'ari:cloud:confluence:c1:page/3833859';
 const ISSUE = 'ari:cloud:jira:c1:issue/66401';
@@ -125,7 +132,7 @@ describe('blast radius', () => {
     const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'k', log, sleep });
     expect(items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue']);
     expect(graph.mock.calls.filter(([q]) => q.includes('confluencePageOwners'))).toHaveLength(3);
-    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([300, 900]);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([500, 2000]);
     expect(log).toHaveBeenLastCalledWith('blast radius: page people failed', expect.any(Error));
     expect(incomplete).toBe(true);
   });
@@ -141,6 +148,81 @@ describe('blast radius', () => {
     expect(graph).toHaveBeenCalledTimes(4 + 4); // 4 lookups (2 per page), plus 4 retries
     expect(items).toEqual([]);
     expect(incomplete).toBe(true); // empty because the graph failed, not because nothing is linked
+  });
+
+  describe('last good result, for Teamwork Graph outages', () => {
+    const memoryCache = () => {
+      const saved = new Map<string, GraphCacheEntry>();
+      const cache: GraphCache = {
+        get: vi.fn(async (key: string) => saved.get(key)),
+        set: vi.fn(async (key: string, entry: GraphCacheEntry) => void saved.set(key, entry)),
+      };
+      return { cache, saved };
+    };
+    const quiet = { pageWorkItemsKey: 'k', log: () => {}, sleep: async () => {} };
+    const down = () => vi.fn<GraphRequest>(async () => { throw unavailable(); });
+    const at = (iso: string) => () => new Date(iso);
+
+    it('saves each successful lookup and says the result is fresh', async () => {
+      const { cache, saved } = memoryCache();
+      const result = await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
+      expect(result.cachedAt).toBeNull();
+      expect(saved.size).toBe(3); // linked issues, page people, one owner's teams
+      for (const key of saved.keys()) expect(key).toMatch(/^twg:[a-z]+:[0-9a-f]{64}$/);
+    });
+
+    it('falls back to the last good result when the graph is down, and says when it is from', async () => {
+      const { cache } = memoryCache();
+      await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
+      const result = await blastRadius(decision([pageSource]), {
+        ...quiet, graph: down(), cache, canOpenIssue: async () => true, now: at('2026-12-16T17:11:00.000Z'),
+      });
+      expect(result.items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue', 'page owner', 'contributor', "owner's team"]);
+      expect(result.cachedAt).toBe('2026-12-16T15:26:00.000Z');
+      expect(result.incomplete).toBe(true); // still not checked just now
+    });
+
+    it('uses saved results only for the lookups that failed', async () => {
+      const { cache } = memoryCache();
+      await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
+      const fewerPeople = { owners: pagePeople.owners, contributors: { edges: [] } };
+      const result = await blastRadius(decision([pageSource]), {
+        ...quiet, graph: fakeGraph({ items: unavailable(), people: fewerPeople }), cache, canOpenIssue: async () => true, now: at('2026-12-16T17:11:00.000Z'),
+      });
+      expect(result.items.map((i) => i.title)).toEqual([
+        'LUMEN-1 Add an index to the session table', 'LUMEN-2 Nightly job', 'Asha Rao', 'Checkout',
+      ]); // fresh people (Ben Ortiz gone), saved linked issues
+      expect(result.cachedAt).toBe('2026-12-16T15:26:00.000Z');
+    });
+
+    it('shows a saved Jira work item only if this viewer can open it, and drops it if the check fails', async () => {
+      const { cache } = memoryCache();
+      await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
+      const canOpenIssue = vi.fn(async (ari: string) => {
+        if (ari.endsWith('/66402')) throw new Error('jira: HTTP 500');
+        return ari.endsWith('/66401');
+      });
+      const result = await blastRadius(decision([pageSource]), { ...quiet, graph: down(), cache, canOpenIssue, now: at('2026-12-16T17:11:00.000Z') });
+      expect(result.items.filter((i) => i.kind === 'jira-issue').map((i) => i.title)).toEqual(['LUMEN-1 Add an index to the session table']);
+      expect(canOpenIssue).toHaveBeenCalledTimes(2);
+    });
+
+    it('ignores a saved result older than a week', async () => {
+      const { cache } = memoryCache();
+      await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-08T10:00:00.000Z') });
+      const result = await blastRadius(decision([pageSource]), { ...quiet, graph: down(), cache, canOpenIssue: async () => true, now: at('2026-12-16T17:11:00.000Z') });
+      expect(result.items).toEqual([]);
+      expect(result.cachedAt).toBeNull();
+      expect(result.incomplete).toBe(true);
+    });
+
+    it('carries on when the cache itself fails', async () => {
+      const cache: GraphCache = { get: async () => { throw new Error('kvs down'); }, set: async () => { throw new Error('kvs down'); } };
+      const fresh = await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache });
+      expect(fresh.items).toHaveLength(5);
+      const failed = await blastRadius(decision([pageSource]), { ...quiet, graph: down(), cache });
+      expect(failed).toMatchObject({ items: [], incomplete: true, cachedAt: null });
+    });
   });
 
   it('does not retry errors that are not transient', async () => {

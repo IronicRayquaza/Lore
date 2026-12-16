@@ -421,6 +421,10 @@ describe('real action layer', () => {
 
     expect(await explain(async () => ({ items: [item], incomplete: false }))).not.toMatch(/linked work|not checked|first 25/);
     expect(await explain(async () => ({ items: [], incomplete: true }))).toMatch(/couldn't check all linked work/);
+    // Teamwork Graph down, last good result shown instead: say how old it is.
+    expect(await explain(async () => ({ items: [item], incomplete: true, cachedAt: '2026-12-16T15:26:00.000Z' }))).toMatch(
+      /couldn't check all linked work just now, so the work at risk is from the last good check \(16 Dec 2026, 15:26 UTC\)/,
+    );
     expect(await explain(async () => ({ items: [item], incomplete: false, limits: ['linked Jira work items are not checked on this site'] })))
       .toMatch(/linked Jira work items are not checked on this site/);
     // A failed lookup still never turns into approval.

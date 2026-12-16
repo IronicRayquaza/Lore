@@ -56,6 +56,14 @@ function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
 }
 
 const newestFirst = (a: Decision, b: Decision) => Date.parse(b.validFrom) - Date.parse(a.validFrom);
+/** "16 Dec 2026, 15:26 UTC": readable in an answer, whoever's time zone. */
+const utc = (iso: string) => {
+  const d = new Date(iso);
+  const month = d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
+};
 const latest = (times: string[]) => times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
 
 /** Whole-word match, so "rest" doesn't match "restart". */
@@ -401,7 +409,13 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           atRisk: reach?.items ?? [],
         };
         const coverage = [
-          ...(reach?.incomplete ? ["Lore couldn't check all linked work just now, so the work at risk may be missing items."] : []),
+          ...(reach?.incomplete
+            ? [
+                reach.cachedAt
+                  ? `Lore couldn't check all linked work just now, so the work at risk is from the last good check (${utc(reach.cachedAt)}) and may be out of date or missing items.`
+                  : "Lore couldn't check all linked work just now, so the work at risk may be missing items.",
+              ]
+            : []),
           ...(reach?.limits?.length ? [`Not checked: ${reach.limits.join('; ')}.`] : []),
         ].join(' ');
         const name = subject.canonicalName;
@@ -523,8 +537,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     async getBlastRadius(input) {
       const { decisionId } = ACTION_SCHEMAS.getBlastRadius.input.parse(input);
       const decision = await getDecision(decisionId);
-      const { items, incomplete } = await blast(decision);
-      return output('getBlastRadius', { decisionId: decision.id, items, cachedAt: null, incomplete });
+      const { items, incomplete, cachedAt } = await blast(decision);
+      return output('getBlastRadius', { decisionId: decision.id, items, cachedAt: cachedAt ?? null, incomplete });
     },
 
     async listReviewQueue(input) {
