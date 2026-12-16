@@ -291,13 +291,32 @@ export class LedgerRepo {
     }
   }
 
-  /** Subjects with two or more current decisions, i.e. something to compare. */
-  async subjectsWithSeveralCurrent(limit = 50): Promise<string[]> {
-    const rows = await this.db.select<{ subject_id: string }>(
-      `SELECT subject_id FROM decisions WHERE valid_to IS NULL AND ${NOT_REJECTED}
-       GROUP BY subject_id HAVING COUNT(*) > 1 ORDER BY subject_id LIMIT ${clampLimit(limit)}`,
+  /**
+   * Subjects with work for reconcile: two current decisions that were never
+   * compared (no edge between them and no compared-pair marker, the same key
+   * as reconcile's pairKey). Most recently changed first. A subject whose
+   * pairs were all compared (a refinement or a dispute left standing) drops
+   * out, so it can't hold a place in every sweep and starve the rest
+   * (Astra R08; was: the first subjects by id with several current).
+   */
+  async subjectsToReconcile(limit = 50): Promise<string[]> {
+    const rows = await this.db.select<{ subject_id: string; ca: number | string; cb: number | string }>(
+      `SELECT a.subject_id AS subject_id, MAX(a.created_at) AS ca, MAX(b.created_at) AS cb
+       FROM decisions a JOIN decisions b ON b.subject_id = a.subject_id AND a.id < b.id
+       WHERE a.valid_to IS NULL AND b.valid_to IS NULL
+         AND a.status <> 'rejected' AND b.status <> 'rejected'
+         AND NOT EXISTS (
+           SELECT 1 FROM decision_edges e
+           WHERE (e.from_id = a.id AND e.to_id = b.id) OR (e.from_id = b.id AND e.to_id = a.id))
+         AND NOT EXISTS (
+           SELECT 1 FROM jobs j WHERE j.source_ari = CONCAT('pair:', a.id, ':', b.id) AND j.version = 0)
+       GROUP BY a.subject_id`,
     );
-    return rows.map((r) => r.subject_id);
+    const changed = (r: { ca: number | string; cb: number | string }) => Math.max(num(r.ca), num(r.cb));
+    return rows
+      .sort((x, y) => changed(y) - changed(x) || x.subject_id.localeCompare(y.subject_id))
+      .slice(0, clampLimit(limit))
+      .map((r) => r.subject_id);
   }
 
   async listSubjects(limit = 200): Promise<Subject[]> {

@@ -121,7 +121,7 @@ export async function onReconcileJob(event: AsyncEvent): Promise<void> {
       setMarker: (value) => kvs.set(CONSOLIDATE_MARKER_KEY, value),
     });
     console.log('consolidate:', result);
-    await enqueueReconcile(await repo.subjectsWithSeveralCurrent(RECONCILE_PER_TICK), 0);
+    await enqueueReconcile(await repo.subjectsToReconcile(RECONCILE_PER_TICK), 0);
     return;
   }
   const subjectId = String(body.subjectId ?? '');

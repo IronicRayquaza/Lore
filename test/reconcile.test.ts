@@ -178,6 +178,75 @@ describe('reconcileSubject', () => {
     await add(one.id, 'React', '2026-09-21');
     await add(two.id, 'JSON', '2026-10-01');
     await add(two.id, 'JSON again', '2026-11-01');
-    expect(await repo.subjectsWithSeveralCurrent()).toEqual([two.id]);
+    expect(await repo.subjectsToReconcile()).toEqual([two.id]);
+  });
+
+  describe('every subject gets a turn (Astra R08)', () => {
+    /** 25 subjects whose pairs were all compared (refinements and disagreements stay current), then one fresh one. */
+    async function crowded() {
+      const ctx = setup();
+      const { repo, add } = ctx;
+      const settled: string[] = [];
+      for (let i = 0; i < 25; i++) {
+        // "a…" ids sort before the fresh subject's, as in the audit's fixture.
+        const s = await repo.createSubject(`topic ${String(i).padStart(2, '0')}`);
+        const x = await add(s.id, `choice ${i}a`, '2026-10-01');
+        const y = await add(s.id, `choice ${i}b`, '2026-11-01');
+        if (i % 2) await repo.addEdge({ fromId: y.id, toId: x.id, type: 'REFINES', classifiedBy: 'llm', confidence: 0.9 });
+        else await repo.addEdge({ fromId: y.id, toId: x.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.9 });
+        settled.push(s.id);
+      }
+      const fresh = await repo.createSubject('zz fresh topic');
+      await add(fresh.id, 'Postmark', '2026-12-01');
+      await add(fresh.id, 'Mailgun', '2026-12-10');
+      return { ...ctx, settled, fresh };
+    }
+
+    it('a subject with an unchecked pair is picked even behind 25 already compared', async () => {
+      const { repo, fresh } = await crowded();
+      expect(await repo.subjectsToReconcile(25)).toEqual([fresh.id]);
+    });
+
+    it('once its pairs are compared it drops out, and an UNRELATED answer (no edge) counts', async () => {
+      const { repo, budget, fresh } = await crowded();
+      const classify = scripted({});
+      await reconcileSubject(fresh.id, { repo, classify, budget });
+      expect(classify).toHaveBeenCalledTimes(1);
+      expect(await repo.subjectsToReconcile(25)).toEqual([]);
+      // A second sweep costs nothing.
+      for (const id of await repo.subjectsToReconcile(25)) await reconcileSubject(id, { repo, classify, budget });
+      expect(classify).toHaveBeenCalledTimes(1);
+    });
+
+    it('a pair the answer left out stays eligible for a retry', async () => {
+      const { repo, budget, fresh } = await crowded();
+      const silent = vi.fn<Classify>(async () => ({ labels: [], tokens: 10 }));
+      await reconcileSubject(fresh.id, { repo, classify: silent, budget });
+      expect(await repo.subjectsToReconcile(25)).toEqual([fresh.id]);
+    });
+
+    it('recently changed subjects come first when more than the batch need work', async () => {
+      const { repo, add } = setup();
+      const ids: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const s = await repo.createSubject(`topic ${i}`);
+        await add(s.id, `x${i}`, '2026-10-01');
+        await add(s.id, `y${i}`, '2026-11-01');
+        ids.push(s.id);
+      }
+      await add(ids[0]!, 'z0', '2026-12-01'); // topic 0 changed last
+      expect(await repo.subjectsToReconcile(2)).toEqual([ids[0], ids[3]]);
+    });
+
+    it('a merged-away subject is not listed; its decisions are compared under the kept one', async () => {
+      const { repo, add } = setup();
+      const keep = await repo.createSubject('email provider');
+      const dup = await repo.createSubject('email providers');
+      await add(keep.id, 'Postmark', '2026-12-01');
+      await add(dup.id, 'Mailgun', '2026-12-10');
+      expect(await repo.subjectsToReconcile()).toEqual([]);
+      await repo.mergeSubjects(keep.id, dup.id);
+      expect(await repo.subjectsToReconcile()).toEqual([keep.id]);
+    });
   });
 });
