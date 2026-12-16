@@ -18,13 +18,22 @@ async function viewable(response: { ok: boolean; status: number }): Promise<bool
   throw new Error(`permission check failed: HTTP ${response.status}`);
 }
 
-/** Checks as the signed-in user; results are cached per source container. */
+/**
+ * Checks as the signed-in user, one request per source within a call (the
+ * action layer builds a new one for every call, so answers are never shared
+ * between people). A Jira comment is checked itself, not through its issue:
+ * Jira can limit a comment to a group or role narrower than the issue's
+ * viewers, and it answers 404 for a comment the viewer may not read (Astra R01).
+ */
 export function createUserCanView(): CanView {
   const cache = new Map<string, Promise<boolean>>();
   return (sourceAri) => {
     const ref = parseSourceAri(sourceAri);
     if (!ref) return Promise.resolve(false);
-    const key = ref.kind === 'confluence-page' ? `page:${ref.pageId}` : `issue:${ref.issueId}`;
+    const key =
+      ref.kind === 'confluence-page'
+        ? `${ref.cloudId}:page:${ref.pageId}`
+        : `${ref.cloudId}:comment:${ref.issueId}:${ref.commentId}`;
     let result = cache.get(key);
     if (!result) {
       result =
@@ -35,7 +44,9 @@ export function createUserCanView(): CanView {
               .then(viewable)
           : api
               .asUser()
-              .requestJira(route`/rest/api/3/issue/${ref.issueId}?fields=id`, { headers: { Accept: 'application/json' } })
+              .requestJira(route`/rest/api/3/issue/${ref.issueId}/comment/${ref.commentId}`, {
+                headers: { Accept: 'application/json' },
+              })
               .then(viewable);
       // A failed check hides the decision rather than leaking it.
       result = result.catch(() => false);
@@ -47,7 +58,8 @@ export function createUserCanView(): CanView {
 
 /** True when the viewer can open at least one source of the decision. */
 export async function canSee(canView: CanView, decision: Decision): Promise<boolean> {
-  for (const s of decision.sources) if (await canView(s.ari)) return true;
+  // A check that throws hides the source: a failed lookup never shows anything.
+  for (const s of decision.sources) if (await canView(s.ari).catch(() => false)) return true;
   return false;
 }
 

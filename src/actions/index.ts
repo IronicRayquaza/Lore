@@ -248,6 +248,16 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     );
   }
 
+  /**
+   * findSubject, for a viewer: a subject whose every decision comes from
+   * sources they can't open is not named to them, not even its aliases
+   * (Astra R01). One with visible history and no current choice still is.
+   */
+  async function findVisibleSubject(text: string): Promise<Subject | null> {
+    const subject = await findSubject(text);
+    return subject && (await timeline(subject.id)).decisions.length > 0 ? subject : null;
+  }
+
   async function subjectOf(decision: Decision): Promise<Subject> {
     const s = await repo.getSubject(decision.subjectId);
     if (!s) throw new Error(`ledger: no subject ${decision.subjectId}`);
@@ -286,7 +296,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
   return {
     async getCurrentDecision(input) {
       const { subject: text } = ACTION_SCHEMAS.getCurrentDecision.input.parse(input);
-      const subject = await findSubject(text);
+      const subject = await findVisibleSubject(text);
       const current = subject ? (await currentOn(subject.id)).sort(newestFirst) : [];
       return output('getCurrentDecision', { subject, current, contested: await isContested(current) });
     },
@@ -294,8 +304,9 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     async getDecisionHistory(input) {
       const { subject: text } = ACTION_SCHEMAS.getDecisionHistory.input.parse(input);
       const subject = await findSubject(text);
-      if (!subject) return output('getDecisionHistory', { subject: null, decisions: [], edges: [] });
-      const { decisions, edges } = await timeline(subject.id);
+      const { decisions, edges } = subject ? await timeline(subject.id) : { decisions: [], edges: [] };
+      // A subject is only named to someone who can open one of its decisions.
+      if (!subject || decisions.length === 0) return output('getDecisionHistory', { subject: null, decisions: [], edges: [] });
       const ids = new Set(decisions.map((d) => d.id));
       return output('getDecisionHistory', {
         subject,
@@ -328,6 +339,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       const findings = [];
       for (const subject of matched.values()) {
         const { decisions, edges } = await timeline(subject.id);
+        if (decisions.length === 0) continue; // nothing this viewer may see: don't name it
         const current = standing(decisions.filter(isCurrent), edges).sort(newestFirst);
         const named = !isUnnamed.has(subject.id);
         const { used, naming } = readPlan(sentences, subject, decisions, named);

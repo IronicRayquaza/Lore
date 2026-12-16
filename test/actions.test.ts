@@ -521,6 +521,42 @@ describe('real action layer', () => {
       const nothing: CanView = async () => false;
       expect((await createLedgerActions(repo, { canView: nothing, blast: async () => ({ items: [], incomplete: false }) }).listSubjects({})).subjects).toEqual([]);
     });
+
+    it('a restricted comment leaves no trace: no text, link or name (R01)', async () => {
+      // This viewer can open the page and the issue, but not the comment that chose Redis.
+      const { repo } = await ledger();
+      const notTheComment: CanView = async (ari) => ari !== COMMENT;
+      const actions = createLedgerActions(repo, { canView: notTheComment, blast: async () => ({ items: [], incomplete: false }) });
+      const replies = [
+        await actions.getCurrentDecision({ subject: 'session storage' }),
+        await actions.getDecisionHistory({ subject: 'session storage' }),
+        await actions.checkConflicts({ plan: 'Keep the session store in Postgres.' }),
+        await actions.listSubjects({}),
+        await actions.getDecisionsForContent({ ari: ISSUE }),
+      ];
+      for (const r of replies) expect(JSON.stringify(r)).not.toMatch(/Redis|browse\/L-3/);
+      // The subject stays, with its visible history and no current choice.
+      expect((await actions.getDecisionHistory({ subject: 'session storage' })).decisions.map((d) => d.choice)).toEqual(['Postgres']);
+      const conflict = await actions.checkConflicts({ plan: 'Keep the session store in Postgres.' });
+      expect(conflict.findings.map((f) => f.verdict)).toEqual(['no-current-decision']);
+    });
+
+    it('a subject with nothing visible is not named anywhere (R01)', async () => {
+      const { repo } = await ledger();
+      const nothing: CanView = async () => false;
+      const actions = createLedgerActions(repo, { canView: nothing, blast: async () => ({ items: [], incomplete: false }) });
+      expect(await actions.getCurrentDecision({ subject: 'session storage' })).toEqual({ subject: null, current: [], contested: false });
+      expect(await actions.getDecisionHistory({ subject: 'session storage' })).toEqual({ subject: null, decisions: [], edges: [] });
+      expect((await actions.checkConflicts({ plan: 'Keep the session store in Postgres.', subjects: ['session storage'] })).findings).toEqual([]);
+    });
+
+    it('a failed permission check hides rather than approves (R01)', async () => {
+      const { repo } = await ledger();
+      const failing: CanView = async (ari) => (ari === COMMENT ? Promise.reject(new Error('503')) : true);
+      const actions = createLedgerActions(repo, { canView: failing, blast: async () => ({ items: [], incomplete: false }) });
+      const out = await actions.checkConflicts({ plan: 'Use Redis for session storage.' });
+      expect(out.findings.map((f) => f.verdict)).not.toContain('agrees');
+    });
   });
 
   it('picks the words that name a choice', () => {
