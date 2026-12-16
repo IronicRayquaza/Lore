@@ -369,6 +369,46 @@ describe('real action layer', () => {
     expect(ACTION_SCHEMAS.getBlastRadius.output.parse({ decisionId: 'd', items: [], cachedAt: null }).incomplete).toBe(false);
   });
 
+  it('a page corrected to the current choice loses its warning, and keeps its history (R05)', async () => {
+    const { repo, actions, ids } = await ledger();
+    const onPage = (version: number) => ({
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page' as const, version, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    // Version 3 of ADR-001 now says Redis. A late job for version 2 then stores MySQL, already replaced.
+    await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: 'Redis', rationale: 'r', quote: 'We use Redis.', ownerAri: null, ownerName: 'Asha Rao',
+      confidence: 0.9, status: 'confirmed', validFrom: '2026-12-05T00:00:00.000Z', ...onPage(3),
+    });
+    const mysql = await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: 'MySQL', rationale: 'r', quote: 'We use MySQL.', ownerAri: null, ownerName: 'Asha Rao',
+      confidence: 0.9, status: 'confirmed', validFrom: '2026-10-01T00:00:00.000Z', ...onPage(2),
+    });
+    await repo.closeValidity(mysql.id, ids.redis.validFrom);
+
+    const page = await actions.getDecisionsForContent({ ari: PAGE });
+    const states = Object.fromEntries(page.items.map((i) => [i.decision.choice, i.state]));
+    expect(states).toEqual({ Redis: 'current', '100 requests per minute': 'contested', '600 requests per minute': 'contested' });
+    // The old choice is still in the history, with what replaced it.
+    const history = await actions.getDecisionHistory({ subject: 'session storage' });
+    expect(history.decisions.map((d) => d.choice)).toEqual(expect.arrayContaining(['Postgres', 'MySQL', 'Redis']));
+    expect(history.edges.map((e) => e.type)).toContain('SUPERSEDES');
+  });
+
+  it('a page or issue keeps every decision that still stands (R05)', async () => {
+    const { repo, actions, ids } = await ledger();
+    // A second, still-current decision on the same subject from the same issue (like LUMEN-16).
+    await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: '30 minute expiry', rationale: 'r', quote: 'q', ownerAri: null, ownerName: 'Ben Ortiz',
+      confidence: 0.9, status: 'confirmed', validFrom: '2026-12-02T00:00:00.000Z',
+      source: { ari: 'ari:cloud:jira:c1:issue-comment/10/21', containerAri: ISSUE, kind: 'jira-comment', version: null, url: 'https://x/browse/L-3', title: 'L-3' },
+    });
+    const issue = await actions.getDecisionsForContent({ ari: ISSUE });
+    expect(issue.items.map((i) => i.decision.choice).sort()).toEqual(['30 minute expiry', 'Redis']);
+    // A page that never restated the subject still warns.
+    const page = await actions.getDecisionsForContent({ ari: PAGE });
+    expect(page.items.find((i) => i.decision.choice === 'Postgres')?.state).toBe('superseded');
+  });
+
   it('checkConflicts says when linked work could not all be checked (R09)', async () => {
     const { repo } = await ledger();
     const item = { ari: ISSUE, kind: 'jira-issue' as const, title: 'L-1', url: null, relation: 'linked issue', hops: 1 as const };

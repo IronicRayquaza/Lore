@@ -182,6 +182,30 @@ export function standing(current: Decision[], edges: Edge[]): Decision[] {
   return current.filter((d) => d.status !== 'proposed' || !waiting.has(d.id));
 }
 
+/**
+ * What a page or issue states now (Astra R05). A replaced or rejected decision
+ * drops out once the same page or issue states a newer decision on its
+ * subject: a higher page version, or for comments a later date. So correcting
+ * an ADR clears its Superseded badge, while a page that never restated the
+ * subject keeps warning, decisions that still stand are all kept, and the
+ * history keeps everything. A late job for an older version can't hide a
+ * newer one: versions decide, not arrival order.
+ */
+export function statedNow(decisions: Decision[], ari: string): Decision[] {
+  const version = (d: Decision) =>
+    Math.max(-1, ...d.sources.filter((s) => s.ari === ari || s.containerAri === ari).map((s) => s.version ?? -1));
+  const newer = (a: Decision, b: Decision) => {
+    const [va, vb] = [version(a), version(b)];
+    if (va >= 0 && vb >= 0 && va !== vb) return va > vb;
+    return a.validFrom > b.validFrom || (a.validFrom === b.validFrom && a.createdAt > b.createdAt);
+  };
+  return decisions.filter(
+    (d) =>
+      isCurrent(d) ||
+      !decisions.some((e) => e.id !== d.id && e.subjectId === d.subjectId && e.status !== 'rejected' && newer(e, d)),
+  );
+}
+
 /** Subjects looked up per plan without being named in it. */
 const MAX_UNNAMED = 15;
 
@@ -430,7 +454,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     async getDecisionsForContent(input) {
       const { ari } = ACTION_SCHEMAS.getDecisionsForContent.input.parse(input);
       const items = await Promise.all(
-        (await decisionsForContent(ari)).map(async (decision) => {
+        statedNow(await decisionsForContent(ari), ari).map(async (decision) => {
           const state = await stateOf(decision);
           return {
             subject: await subjectOf(decision),
