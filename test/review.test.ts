@@ -131,3 +131,27 @@ describe('sentence', () => {
     ['single-page app', 'Single-page app'],
   ])('shows %s as %s', (text, shown) => expect(sentence(text)).toBe(shown));
 });
+
+describe('stale pages (Astra R05)', () => {
+  it('leaves out a page that was corrected to a newer decision', async () => {
+    const { stalePagesOf } = await import('../src/ui/review');
+    const ledger = structuredClone(MOCK_LEDGER);
+    const old = ledger.decisions.find((d) => d.id === ID.postgresSessions)!;
+    const page = old.sources.find((s) => s.kind === 'confluence-page')!;
+    const history = { decisions: ledger.decisions, edges: ledger.edges };
+    expect(stalePagesOf(old, history).map((p) => p.ari)).toContain(page.ari);
+
+    const fix = {
+      ...structuredClone(old),
+      id: 'dec-page-fixed',
+      choice: 'Use Redis for session storage',
+      validTo: null,
+      status: 'confirmed' as const,
+      validFrom: '2026-12-01T09:00:00.000Z',
+      createdAt: '2026-12-01T09:00:00.000Z',
+      sources: [{ ...page, id: 'src-page-fixed', decisionId: 'dec-page-fixed', version: (page.version ?? 1) + 1 }],
+    };
+    const corrected = { decisions: [...ledger.decisions, fix], edges: ledger.edges };
+    expect(stalePagesOf(old, corrected).map((p) => p.ari)).not.toContain(page.ari);
+  });
+});

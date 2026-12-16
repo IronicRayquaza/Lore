@@ -28,6 +28,7 @@ Use one tool unless the question needs more. Pass a short subject, such as "sess
    - `agrees`: one short line.
    - `no-current-decision`: say that nothing current is recorded.
 3. If a finding has `atRisk` items, always list every one with its link. That work may rest on the old decision.
+   If the `explanation` says Lore couldn't check all linked work, or names what was not checked, repeat that sentence. Never say nothing is at risk when it does.
 4. If there are no findings, say that no recorded decision matched. That is not the same as approval.
 
 ## Explain how a decision changed

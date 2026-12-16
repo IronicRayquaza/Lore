@@ -79,7 +79,6 @@ describe('check-conflicts', () => {
     const findings = 'findings' in reply ? reply.findings : [];
     expect(findings.map((f) => [f.subject.canonicalName, f.verdict])).toEqual([
       ['payment provider', 'conflicts'],
-      ['feature flags', 'agrees'],
     ]);
   });
 

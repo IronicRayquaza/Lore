@@ -71,12 +71,26 @@ describe('mock actions', () => {
 
   it.each([
     ['Move sessions from Postgres to Redis.', 'agrees'],
-    ['Restart the internal API nightly.', 'agrees'],
     ['Set the rate limit in the gateway.', 'contested'],
     ['Add feature flags to checkout.', 'no-current-decision'],
   ])('checks "%s" as %s', async (plan, verdict) => {
     const { findings } = await createMockActions().checkConflicts({ plan });
     expect(findings.map((f) => f.verdict)).toEqual([verdict]);
+  });
+
+  // Astra R04: naming a subject, or leaving or doubting its choice, is never approval.
+  it.each([
+    'Restart the internal API nightly.',
+    'Do not use Redis for sessions.',
+    'Compare Redis and Memcached for sessions.',
+  ])('gives no finding for "%s"', async (plan) => {
+    const { findings } = await createMockActions().checkConflicts({ plan });
+    expect(findings.map((f) => f.verdict)).not.toContain('agrees');
+  });
+
+  it('reads "back to Postgres" as following the replaced choice', async () => {
+    const { findings } = await createMockActions().checkConflicts({ plan: 'Move sessions from Redis back to Postgres.' });
+    expect(findings.map((f) => f.verdict)).toEqual(['conflicts']);
   });
 
   it('uses subject hints when the plan does not name the subject', async () => {

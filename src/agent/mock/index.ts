@@ -16,6 +16,7 @@ import {
   type Subject,
 } from '../../../packages/schema';
 import { MOCK_LEDGER, type MockLedger } from './fixtures';
+import { usedWords } from '../../actions/plan-reading';
 
 export { MOCK_IDS, issueAri, pageAri } from './fixtures';
 
@@ -98,8 +99,11 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
   }
 
   const isContested = (current: Decision[]) => current.some((d) => rivalOf(d) !== null);
-  const follows = (text: string, d: Decision) =>
-    (ledger.keywords[d.id] ?? []).some((word) => mentions(text, word));
+  // A sentence follows a decision only when it uses one of its words, read the
+  // same way as the real plan check (Astra R04): "back to Postgres" or "not
+  // Redis" don't follow Redis.
+  const follows = (sentence: string, d: Decision) =>
+    usedWords(sentence.toLowerCase(), ledger.keywords[d.id] ?? [], (w) => [w]).length > 0;
 
   // ---- Actions ----
 
@@ -131,12 +135,13 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
 
       const findings = matched.map((subject) => {
         const current = currentOn(subject.id);
-        const followsCurrent = current.some((d) => follows(text, d));
-        const stale = followsCurrent
+        const followed = (d: Decision) => sentences.some((s) => follows(s, d));
+        const match = current.find((d) => d.status === 'confirmed' && followed(d));
+        const stale = current.some(followed)
           ? undefined
-          : onSubject(subject.id).find((d) => d.validTo !== null && follows(text, d));
+          : onSubject(subject.id).find((d) => d.validTo !== null && followed(d));
         const excerpt =
-          (stale && sentences.find((s) => follows(s.toLowerCase(), stale))) ??
+          (stale && sentences.find((s) => follows(s, stale))) ??
           sentences.find((s) => subject.aliases.some((a) => mentions(s.toLowerCase(), a))) ??
           plan;
         const base = {
@@ -172,15 +177,16 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
             explanation: `The plan follows "${stale.choice}", which was superseded by "${winner.choice}" on ${winner.validFrom.slice(0, 10)}.`,
           };
         }
+        // Agree only when the plan clearly uses a confirmed current choice;
+        // otherwise no finding, which is never approval.
+        if (!match) return null;
         return {
           ...base,
           verdict: 'agrees' as const,
-          explanation: followsCurrent
-            ? `The plan matches the current decision on ${name}: "${top.choice}".`
-            : `Nothing in the plan goes against the current decision on ${name}: "${top.choice}".`,
+          explanation: `The plan matches the current decision on ${name}: "${match.choice}".`,
         };
       });
-      return output('checkConflicts', { findings });
+      return output('checkConflicts', { findings: findings.filter((f) => f !== null) });
     },
 
     async draftPageUpdate(input) {

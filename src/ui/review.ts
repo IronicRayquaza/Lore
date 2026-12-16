@@ -4,6 +4,7 @@
 import type Resolver from '@forge/resolver';
 import { z } from 'zod';
 import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
+import { statedNow } from '../actions';
 import { SAMPLE, actions } from '../agent/actions';
 import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
 
@@ -31,13 +32,22 @@ export function replacementOf(decision: Decision, { decisions, edges }: History)
   return at.id === decision.id ? null : at;
 }
 
-/** Confluence pages that still state a decision which no longer stands. */
+/**
+ * Confluence pages that still state a decision which no longer stands. A page
+ * that was since corrected (it states a newer decision on the subject) is left
+ * out, by the same rule as the page badge (Astra R05).
+ */
 export function stalePagesOf(decision: Decision, history: History): StalePage[] {
   const standing = replacementOf(decision, history);
   if (!standing) return [];
   const upToDate = new Set(standing.sources.map((s) => s.ari));
+  const onPage = (ari: string) =>
+    history.decisions.filter(
+      (d) => d.subjectId === decision.subjectId && d.sources.some((s) => s.ari === ari || s.containerAri === ari),
+    );
+  const stillStated = (ari: string) => statedNow(onPage(ari), ari).some((d) => d.id === decision.id);
   return decision.sources
-    .filter((s) => s.kind === 'confluence-page' && !upToDate.has(s.ari))
+    .filter((s) => s.kind === 'confluence-page' && !upToDate.has(s.ari) && stillStated(s.ari))
     .map((s) => ({ ari: s.ari, title: s.title ?? 'Confluence page', url: s.url }));
 }
 
