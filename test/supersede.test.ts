@@ -94,6 +94,17 @@ describe('applyLabels', () => {
     expect((await repo.current(subject.id)).map((d) => d.choice)).toEqual(['Redis']);
   });
 
+  it('a sure SUPERSEDES from a proposal keeps the confirmed decision open until review (R03)', async () => {
+    const { repo, add } = await setup();
+    const redis = await add('Redis', '2026-11-20');
+    const dynamo = await add('DynamoDB', '2026-12-10', { confidence: 0.62, status: 'proposed' });
+    const applied = await applyLabels(repo, dynamo, [redis], [{ existingId: redis.id, relation: 'SUPERSEDES', confidence: 0.99 }]);
+    expect(applied.closed).toEqual([]);
+    expect(applied.edges.map((e) => [e.type, e.fromId, e.toId])).toEqual([['SUPERSEDES', dynamo.id, redis.id]]);
+    expect((await repo.getDecision(redis.id))?.validTo).toBeNull();
+    expect((await repo.getDecision(dynamo.id))?.status).toBe('proposed');
+  });
+
   it('an unsure SUPERSEDES changes nothing and sends the later one to review', async () => {
     const { repo, add } = await setup();
     const old = await add('Postgres', '2026-09-14');

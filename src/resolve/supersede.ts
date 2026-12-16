@@ -10,7 +10,9 @@
 //   CONTRADICTS disagrees without replacing it; both stay live and the later
 //               one goes to the owner's review queue (M9).
 // A SUPERSEDES or CONTRADICTS under 0.75 confidence is recorded as an edge but
-// changes nothing until an owner confirms it.
+// changes nothing until an owner confirms it. So is a SUPERSEDES from a
+// proposed decision, however sure: a proposal never ends a confirmed choice;
+// confirming it in review does (Astra R03).
 import { z } from 'zod';
 import type { Decision, Edge, EdgeType } from '../../packages/schema';
 import type { Budget } from '../extract/budget';
@@ -152,7 +154,7 @@ export async function applyLabels(
       }),
     );
     const sure = label.confidence >= SURE;
-    if (label.relation === 'SUPERSEDES' && sure) {
+    if (label.relation === 'SUPERSEDES' && sure && later.status === 'confirmed') {
       if (await repo.closeValidity(earlier.id, later.validFrom)) applied.closed.push(earlier.id);
     } else if (label.relation === 'CONTRADICTS' || (label.relation === 'SUPERSEDES' && !sure)) {
       await review(later);

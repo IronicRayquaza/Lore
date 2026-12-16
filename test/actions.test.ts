@@ -6,6 +6,7 @@ import { readUse } from '../src/actions/plan-reading';
 import { memoryReviewLog, undoReviews } from '../src/actions/review-log';
 import { allowAll, type CanView } from '../src/actions/visibility';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
+import { applyLabels } from '../src/resolve/supersede';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
 
 const PAGE = 'ari:cloud:confluence:c1:page/1';
@@ -166,6 +167,85 @@ describe('real action layer', () => {
     });
     const out = await actions.checkConflicts({ plan: 'Use LaunchDarkly for the feature flag service.' });
     expect(out.findings.map((f) => f.verdict)).not.toContain('agrees');
+  });
+
+  describe('a proposed replacement (R03)', () => {
+    // Redis is confirmed; a later DynamoDB proposal (extraction 0.62) gets a sure SUPERSEDES label.
+    async function pending() {
+      const l = await ledger();
+      const dynamo = await l.repo.insertDecision({
+        subjectId: l.ids.sessions.id,
+        choice: 'DynamoDB',
+        rationale: 'Because of DynamoDB.',
+        quote: 'We use DynamoDB.',
+        ownerAri: null,
+        ownerName: 'Asha Rao',
+        confidence: 0.62,
+        status: 'proposed',
+        validFrom: '2026-12-10T00:00:00.000Z',
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+      });
+      await applyLabels(l.repo, dynamo, [l.ids.redis], [{ existingId: l.ids.redis.id, relation: 'SUPERSEDES', confidence: 0.99 }]);
+      return { ...l, dynamo };
+    }
+    const choices = (ds: { choice: string }[]) => ds.map((d) => d.choice);
+
+    it('leaves Redis authoritative and DynamoDB reviewable', async () => {
+      const { actions, dynamo } = await pending();
+      expect(choices((await actions.getCurrentDecision({ subject: 'session storage' })).current)).toEqual(['Redis']);
+      expect((await actions.listReviewQueue({})).items.map((i) => i.decision.id)).toContain(dynamo.id);
+      expect((await actions.checkConflicts({ plan: 'Use Redis for session storage.' })).findings.map((f) => f.verdict)).toEqual(['agrees']);
+      expect((await actions.checkConflicts({ plan: 'Use DynamoDB for session storage.' })).findings).toEqual([]);
+      const map = (await actions.listSubjects({})).subjects.find((s) => s.subject.canonicalName === 'session storage');
+      expect(choices(map!.current)).toEqual(['Redis']);
+      const page = await actions.getDecisionsForContent({ ari: PAGE });
+      expect(page.items.find((i) => i.decision.id === dynamo.id)?.state).toBe('pending-review');
+    });
+
+    it('rejecting it, once or twice, keeps Redis and the history', async () => {
+      const { actions, dynamo, ids } = await pending();
+      await actions.reviewDecision({ decisionId: dynamo.id, verdict: 'reject' });
+      await actions.reviewDecision({ decisionId: dynamo.id, verdict: 'reject' });
+      expect(choices((await actions.getCurrentDecision({ subject: 'session storage' })).current)).toEqual(['Redis']);
+      const history = await actions.getDecisionHistory({ subject: 'session storage' });
+      expect(choices(history.decisions)).toEqual(['Postgres', 'Redis', 'DynamoDB']);
+      expect(history.decisions.find((d) => d.id === ids.redis.id)?.validTo).toBeNull();
+      const conflict = await actions.checkConflicts({ plan: 'Use Postgres for session storage.' });
+      expect(conflict.findings[0]?.explanation).toContain('superseded by "Redis"');
+    });
+
+    it('confirming it closes Redis once, at the replacement date', async () => {
+      const { actions, dynamo, ids, repo } = await pending();
+      await actions.reviewDecision({ decisionId: dynamo.id, verdict: 'confirm' });
+      expect(choices((await actions.getCurrentDecision({ subject: 'session storage' })).current)).toEqual(['DynamoDB']);
+      expect((await repo.getDecision(ids.redis.id))?.validTo).toBe(dynamo.validFrom);
+      expect((await actions.checkConflicts({ plan: 'Use Redis for session storage.' })).findings[0]?.verdict).toBe('conflicts');
+    });
+
+    it('a confirm cut off after its first write never leaves the subject without an answer', async () => {
+      // Forge SQL has no transactions: reviewDecision sets the status, then closes Redis.
+      const { actions, dynamo, repo } = await pending();
+      await repo.setStatus(dynamo.id, 'confirmed');
+      expect(choices((await actions.getCurrentDecision({ subject: 'session storage' })).current)).toEqual(['DynamoDB', 'Redis']);
+    });
+  });
+
+  it('a proposal on its own is not presented as approved (R03)', async () => {
+    const { repo, actions } = await ledger();
+    const flags = await repo.createSubject('feature flag service');
+    const flag = await repo.insertDecision({
+      subjectId: flags.id,
+      choice: 'LaunchDarkly',
+      rationale: 'r',
+      quote: 'q',
+      ownerAri: null,
+      ownerName: 'Asha Rao',
+      confidence: 0.62,
+      status: 'proposed',
+      validFrom: '2026-12-01T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+    });
+    await expect(actions.draftPageUpdate({ decisionId: flag.id, pageAri: PAGE, post: false })).rejects.toThrow(/not confirmed/);
   });
 
   it('checkConflicts finds the conflict when the plan never names the subject', async () => {

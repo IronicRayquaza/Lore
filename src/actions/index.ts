@@ -168,6 +168,20 @@ function readPlan(
   return evidence;
 }
 
+/**
+ * What stands on a subject: its current decisions, less any proposal still
+ * waiting to replace a confirmed one (a SUPERSEDES that review hasn't
+ * confirmed). Such a proposal stays in the review queue and the history; it
+ * is never shown as the answer until someone confirms it (Astra R03).
+ */
+export function standing(current: Decision[], edges: Edge[]): Decision[] {
+  const confirmed = new Set(current.filter((d) => d.status === 'confirmed').map((d) => d.id));
+  const waiting = new Set(
+    edges.filter((e) => e.type === 'SUPERSEDES' && confirmed.has(e.toId)).map((e) => e.fromId),
+  );
+  return current.filter((d) => d.status !== 'proposed' || !waiting.has(d.id));
+}
+
 /** Subjects looked up per plan without being named in it. */
 const MAX_UNNAMED = 15;
 
@@ -199,7 +213,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
   const reviewLog = deps.reviewLog ?? kvsReviewLog;
 
   // Visibility-aware reads: nothing from a page or issue the viewer can't open.
-  const currentOn = async (subjectId: string) => visibleOnly(canView, await repo.current(subjectId));
+  const currentOn = async (subjectId: string) => {
+    const current = await visibleOnly(canView, await repo.current(subjectId));
+    return current.length < 2 ? current : standing(current, await repo.edgesTouching(current.map((d) => d.id)));
+  };
   const decisionsForContent = async (ari: string) => visibleOnly(canView, await repo.decisionsForContent(ari));
   async function timeline(subjectId: string): Promise<{ decisions: Decision[]; edges: Edge[] }> {
     const all = await repo.timeline(subjectId);
@@ -310,8 +327,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
 
       const findings = [];
       for (const subject of matched.values()) {
-        const { decisions } = await timeline(subject.id);
-        const current = decisions.filter(isCurrent).sort(newestFirst);
+        const { decisions, edges } = await timeline(subject.id);
+        const current = standing(decisions.filter(isCurrent), edges).sort(newestFirst);
         const named = !isUnnamed.has(subject.id);
         const { used, naming } = readPlan(sentences, subject, decisions, named);
         const usedCurrent = current.flatMap((d) => used.get(d.id) ?? []);
@@ -371,6 +388,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     async draftPageUpdate(input) {
       const { decisionId, pageAri, post } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
       const decision = await getDecision(decisionId);
+      // A page is only ever told to follow a confirmed decision that stands.
+      if (decision.status !== 'confirmed' || !isCurrent(decision)) {
+        throw new Error(`draftPageUpdate: decision ${decision.id} is not confirmed and current`);
+      }
       const source = decision.sources.at(0);
       const draft = [
         `This page may be out of date on ${(await subjectOf(decision)).canonicalName}.`,
@@ -429,7 +450,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         const decisions = visible.filter((d) => d.subjectId === subject.id);
         if (decisions.length === 0) continue; // nothing this viewer may see
         const ids = new Set(decisions.map((d) => d.id));
-        const current = decisions.filter(isCurrent).sort(newestFirst);
+        const current = standing(decisions.filter(isCurrent), edges).sort(newestFirst);
         subjects.push({
           subject,
           current,

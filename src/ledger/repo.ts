@@ -500,9 +500,14 @@ export class LedgerRepo {
 
   /** The decision that superseded this one, if any (newest edge wins). */
   async supersededBy(decisionId: string): Promise<Decision | null> {
+    // A rejected proposal never replaced anything, and a confirmed replacement
+    // wins over one still in review.
     const rows = await this.db.select<EdgeRow>(
-      `SELECT * FROM decision_edges WHERE to_id = ? AND type = 'SUPERSEDES'
-       ORDER BY classified_at DESC LIMIT 1`,
+      `SELECT e.* FROM decision_edges e
+       JOIN decisions d ON d.id = e.from_id
+       WHERE e.to_id = ? AND e.type = 'SUPERSEDES' AND d.status <> 'rejected'
+       ORDER BY CASE WHEN d.status = 'confirmed' THEN 0 ELSE 1 END, e.classified_at DESC
+       LIMIT 1`,
       [decisionId],
     );
     return rows[0] ? this.getDecision(rows[0].from_id) : null;
