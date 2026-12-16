@@ -12,11 +12,58 @@ export type CanView = (sourceAri: string) => Promise<boolean>;
 /** Anyone sees everything (tests, and contexts without a user). */
 export const allowAll: CanView = async () => true;
 
-async function viewable(response: { ok: boolean; status: number }): Promise<boolean> {
+type CheckResponse = { ok: boolean; status: number; headers?: { get(name: string): string | null } };
+type Check = () => Promise<CheckResponse>;
+
+function viewable(response: CheckResponse): boolean {
   if (response.ok) return true;
   if (response.status === 401 || response.status === 403 || response.status === 404) return false;
   throw new Error(`permission check failed: HTTP ${response.status}`);
 }
+
+/** Requests in flight at once per call: a Map over a big ledger must not flood Jira or Confluence (Astra R08). */
+export const MAX_CHECKS_IN_FLIGHT = 8;
+/** Longest wait honoured from a 429's Retry-After before the one retry. */
+const MAX_RETRY_WAIT_MS = 2000;
+
+/** Runs at most `limit` tasks at once, the rest in order as slots free up. */
+export function limiter(limit: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async (task) => {
+    if (active >= limit) await new Promise<void>((go) => waiting.push(go));
+    active++;
+    try {
+      return await task();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
+  };
+}
+
+/** One retry after a 429 (rate limited), waiting what Retry-After asks, capped. */
+async function withRetry(check: Check, sleep: (ms: number) => Promise<void>): Promise<CheckResponse> {
+  const first = await check();
+  if (first.status !== 429) return first;
+  const seconds = Number(first.headers?.get('Retry-After') ?? '1');
+  await sleep(Math.min(MAX_RETRY_WAIT_MS, Number.isFinite(seconds) ? seconds * 1000 : 1000));
+  return check();
+}
+
+export interface UserCanViewDeps {
+  checkPage?: (pageId: string) => Promise<CheckResponse>;
+  checkComment?: (issueId: string, commentId: string) => Promise<CheckResponse>;
+  maxInFlight?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const asUserPage = (pageId: string) =>
+  api.asUser().requestConfluence(route`/wiki/api/v2/pages/${pageId}`, { headers: { Accept: 'application/json' } });
+const asUserComment = (issueId: string, commentId: string) =>
+  api.asUser().requestJira(route`/rest/api/3/issue/${issueId}/comment/${commentId}`, {
+    headers: { Accept: 'application/json' },
+  });
 
 /**
  * Checks as the signed-in user, one request per source within a call (the
@@ -25,7 +72,11 @@ async function viewable(response: { ok: boolean; status: number }): Promise<bool
  * Jira can limit a comment to a group or role narrower than the issue's
  * viewers, and it answers 404 for a comment the viewer may not read (Astra R01).
  */
-export function createUserCanView(): CanView {
+export function createUserCanView(deps: UserCanViewDeps = {}): CanView {
+  const checkPage = deps.checkPage ?? asUserPage;
+  const checkComment = deps.checkComment ?? asUserComment;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const run = limiter(deps.maxInFlight ?? MAX_CHECKS_IN_FLIGHT);
   const cache = new Map<string, Promise<boolean>>();
   return (sourceAri) => {
     const ref = parseSourceAri(sourceAri);
@@ -36,18 +87,9 @@ export function createUserCanView(): CanView {
         : `${ref.cloudId}:comment:${ref.issueId}:${ref.commentId}`;
     let result = cache.get(key);
     if (!result) {
-      result =
-        ref.kind === 'confluence-page'
-          ? api
-              .asUser()
-              .requestConfluence(route`/wiki/api/v2/pages/${ref.pageId}`, { headers: { Accept: 'application/json' } })
-              .then(viewable)
-          : api
-              .asUser()
-              .requestJira(route`/rest/api/3/issue/${ref.issueId}/comment/${ref.commentId}`, {
-                headers: { Accept: 'application/json' },
-              })
-              .then(viewable);
+      const check: Check =
+        ref.kind === 'confluence-page' ? () => checkPage(ref.pageId) : () => checkComment(ref.issueId, ref.commentId);
+      result = run(() => withRetry(check, sleep)).then(viewable);
       // A failed check hides the decision rather than leaking it.
       result = result.catch(() => false);
       cache.set(key, result);
