@@ -98,6 +98,15 @@ Set them with `forge variables set -e development <NAME> <value>`, then deploy a
 MATCH (page:ConfluencePage {ari: $id})-[:content_entity_links_entity]->(item:JiraWorkItem) RETURN item
 ```
 
+How we registered it:
+
+1. Get your app's ID from `manifest.yml` after `forge register` (`app.id`, in the form `ari:cloud:ecosystem::app/<uuid>`).
+2. Open the [Teamwork Graph Query Builder](https://teamwork-graph.atlassian.com/query-builder), signed in to the Atlassian account that owns the app, and build a new query with the Cypher above.
+3. Add one parameter, `id`, of type ARI (it receives the Confluence page's ARI), and save the query for your app ID.
+4. The saved query's ID is the key: it is the last part of the saved query's URL (`.../query-builder/saved-queries/<key>`). Set it with `forge variables set -e development TWG_PAGE_ISSUES_QUERY_KEY <key>` and deploy again.
+
+You can also register it with the API: `POST https://<your-site>.atlassian.net/gateway/api/twg/cypher-queries` with `appId`, `name`, `cypher` and `paramsSchema` (one `id` parameter of type ARI) returns the `queryKey`; sending the same query again returns the same key. See [Persisted Cypher queries](https://developer.atlassian.com/platform/teamwork-graph/persisted-cypher-queries/). Lore runs it with `customQuery(queryKey, queryParams: { id: <page ARI> }, first: 25)`.
+
 Teamwork Graph calls run only as the signed-in user, so work at risk is looked up when someone opens it, not in the background.
 
 To check the key works on your app: deploy after setting it, load the demo content, open the Decision Map, pick "Session store" and open the superseded Postgres decision. Work at risk should list LUMEN-1 and LUMEN-2. Without a working key it lists only people and teams, and a plan check says linked work items weren't checked.
