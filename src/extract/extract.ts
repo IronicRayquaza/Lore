@@ -1,6 +1,6 @@
 // M2 Extract (Member A): one Haiku call per source, forced into a tool call
 // so the answer is JSON we validate with zod. Decisions under 0.6 confidence
-// are dropped; a quote that isn't in the source costs confidence.
+// are dropped, and so is one whose quote is not in the source (Astra R06).
 import type { Prompt } from '@forge/llm';
 import { z } from 'zod';
 import type { SourceDocument } from '../ingest/fetch';
@@ -14,7 +14,6 @@ const MAX_KNOWN_SUBJECTS = 150;
 export const MIN_CONFIDENCE = 0.6;
 const MAX_INPUT_CHARS = 24_000;
 const MAX_OUTPUT_TOKENS = 1_500;
-const UNVERIFIED_QUOTE_PENALTY = 0.25;
 
 export interface ExtractedDecision {
   /** Short lower-case noun phrase for what was decided about: "session storage". */
@@ -130,9 +129,28 @@ const squash = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** True when the quote appears in the text, ignoring case, quotes and spacing. */
+/** Shortest quote worth showing in quotation marks: a word or two, not "We". */
+const MIN_QUOTE_CHARS = 8;
+
+/**
+ * True when the quote appears in the text, ignoring case, quotes and spacing.
+ * A quote shortened with "…" must match each piece, in order. An empty or
+ * trivial quote never matches (Astra R06).
+ */
 export function quoteInText(quote: string, text: string): boolean {
-  return squash(text).includes(squash(quote).replace(/[.…]+$/, ''));
+  const pieces = squash(quote)
+    .split(/\s*(?:\.{3}|…)\s*/)
+    .map((p) => p.replace(/[.\s]+$/, '').trim())
+    .filter(Boolean);
+  if (pieces.join(' ').length < MIN_QUOTE_CHARS) return false;
+  const source = squash(text);
+  let from = 0;
+  for (const piece of pieces) {
+    const at = source.indexOf(piece, from);
+    if (at < 0) return false;
+    from = at + piece.length;
+  }
+  return true;
 }
 
 const MONTHS = [
@@ -177,8 +195,14 @@ export function parseExtraction(args: unknown, doc: SourceDocument): Omit<Extrac
       continue;
     }
     const d = item.data;
-    let confidence = d.confidence;
-    if (!quoteInText(d.quote, doc.text)) confidence -= UNVERIFIED_QUOTE_PENALTY;
+    const confidence = d.confidence;
+    // Lore shows the quote in quotation marks as the source's own words, so a
+    // quote the source doesn't contain drops the decision, however sure the
+    // model is (it used to cost 0.25, which still let 1.0 reach go-live).
+    if (!quoteInText(d.quote, doc.text)) {
+      dropped.push({ choice: d.choice, reason: 'quote not in the source' });
+      continue;
+    }
     if (confidence < MIN_CONFIDENCE) {
       dropped.push({ choice: d.choice, reason: `confidence ${confidence.toFixed(2)}` });
       continue;

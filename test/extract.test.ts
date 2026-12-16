@@ -114,19 +114,36 @@ describe('parseExtraction', () => {
     expect(parseExtraction(JSON.stringify({ decisions: [good] }), doc).decisions).toHaveLength(1);
   });
 
-  it('drops low confidence, and penalises a quote that is not in the text', () => {
+  it('drops low confidence, and any decision whose quote is not in the text (R06)', () => {
     const { decisions, dropped } = parseExtraction(
       {
         decisions: [
           { ...good, confidence: 0.5 },
           { ...good, choice: 'MySQL', quote: 'We will use MySQL.', confidence: 0.8 },
-          { ...good, choice: 'Made up', quote: 'Invented sentence.', confidence: 0.95 },
+          { ...good, choice: 'Made up', quote: 'Invented sentence.', confidence: 1 },
+          { ...good, choice: 'Empty', quote: '', confidence: 1 },
+          { ...good, choice: 'Dots', quote: ' … ', confidence: 1 },
         ],
       },
       doc,
     );
-    expect(dropped.map((d) => d.choice)).toEqual(['Postgres', 'MySQL']);
-    expect(decisions).toEqual([expect.objectContaining({ choice: 'Made up', confidence: 0.7 })]);
+    expect(dropped).toEqual([
+      { choice: 'Postgres', reason: 'confidence 0.50' },
+      { choice: 'MySQL', reason: 'quote not in the source' },
+      { choice: 'Made up', reason: 'quote not in the source' },
+      { choice: 'Empty', reason: 'invalid shape' },
+      { choice: 'Dots', reason: 'quote not in the source' },
+    ]);
+    expect(decisions).toEqual([]);
+  });
+
+  it('keeps a verified quote, its confidence untouched, and shortens only after checking', () => {
+    const long = `${'We will store user sessions in our main Postgres database, in a table called sessions. '.repeat(4)}`;
+    const text = { ...doc, text: `${long}\nAsha Rao, 14 September 2026` };
+    const { decisions } = parseExtraction({ decisions: [{ ...good, quote: long.trim(), confidence: 1 }] }, text);
+    expect(decisions).toEqual([expect.objectContaining({ confidence: 1 })]);
+    expect(decisions[0]!.quote).toHaveLength(280);
+    expect(decisions[0]!.quote.endsWith('…')).toBe(true);
   });
 
   it('keeps one decision per subject from a single source, the most confident', () => {
@@ -148,6 +165,17 @@ describe('parseExtraction', () => {
   it('matches quotes despite case, curly quotes and spacing', () => {
     expect(quoteInText('we WILL store user sessions  in our main', doc.text)).toBe(true);
     expect(quoteInText('“We will store user sessions”', doc.text)).toBe(true);
+    expect(quoteInText('We will store user sessions…', doc.text)).toBe(true);
+  });
+
+  it('needs a real, in-order match: no empty, trivial or stitched quotes (R06)', () => {
+    expect(quoteInText('', doc.text)).toBe(false);
+    expect(quoteInText('“ ” ...', doc.text)).toBe(false);
+    expect(quoteInText('We', doc.text)).toBe(false);
+    // Fragments around an ellipsis must each appear, in order.
+    expect(quoteInText('We will store user sessions … in a table called sessions.', doc.text)).toBe(true);
+    expect(quoteInText('in a table called sessions ... We will store user sessions', doc.text)).toBe(false);
+    expect(quoteInText('We will store user sessions … in Redis.', doc.text)).toBe(false);
   });
 
   it('throws on output that is not a decisions list', () => {
