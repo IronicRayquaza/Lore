@@ -4,7 +4,7 @@
 import type Resolver from '@forge/resolver';
 import { z } from 'zod';
 import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
-import { statedNow } from '../actions';
+import { createLedgerActions, statedNow } from '../actions';
 import { SAMPLE, actions } from '../agent/actions';
 import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
 
@@ -125,9 +125,11 @@ const PagePayload = z.object({
 
 export function defineReview(resolver: Resolver): void {
   resolver.define('getReviewQueue', () => getReviewQueue());
-  resolver.define('reviewDecision', ({ payload }) => {
+  resolver.define('reviewDecision', ({ payload, context }) => {
     const { decisionId, verdict } = ReviewPayload.parse(payload);
-    return review(decisionId, verdict);
+    // Astra R02: the reviewer is whoever Forge says made the request, never the payload.
+    const layer = SAMPLE ? actions : createLedgerActions(undefined, { reviewer: context.accountId });
+    return review(decisionId, verdict, layer);
   });
   resolver.define('draftPageUpdate', ({ payload }) => updatePage({ ...PagePayload.parse(payload), post: false }));
   resolver.define('postPageUpdate', ({ payload }) => updatePage({ ...PagePayload.parse(payload), post: true }));
