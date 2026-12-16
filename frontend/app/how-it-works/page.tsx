@@ -5,7 +5,15 @@ import { CopyBlock } from '@/components/copy-block';
 import { FourWays } from '@/components/four-ways';
 import { Arrow } from '@/components/arrow';
 import { SectionHead } from '@/components/section-head';
-import { INSTALL_URL } from '@/lib/site';
+import { INSTALL_URL, REPO_URL } from '@/lib/site';
+
+const RUN_YOUR_OWN = [
+  'npm ci',
+  'forge register',
+  'forge deploy -e development',
+  'forge install -e development --site your-site.atlassian.net --product confluence',
+  'forge install -e development --site your-site.atlassian.net --product jira',
+].join('\n');
 
 export const metadata: Metadata = {
   title: 'How Lore works',
@@ -155,12 +163,16 @@ export default function HowItWorks() {
         <section className="gutter">
           <SectionHead title="Set up Lore on your Atlassian site.">
             {!INSTALL_URL && (
-              <p>Lore can&apos;t be installed yet. The install link will appear in step 1 when it&apos;s ready.</p>
+              <p>
+                Lore isn&apos;t open for installs yet. To try it now, run your own copy from the source code: it takes a few
+                commands and runs under your own Atlassian developer account.
+              </p>
             )}
             <p className="title-sm">What you need before you start</p>
             <ul className="space-y-2">
               <li>An Atlassian Cloud site with Confluence and Jira</li>
               <li>Permission to install apps on that site</li>
+              {!INSTALL_URL && <li>Node.js 22 or later, and the Forge CLI, signed in with forge login</li>}
               <li>Rovo turned on for the site, if you want to ask the Lore agent or connect Claude Code</li>
               <li>For the sample content, permission to create Jira projects and Confluence spaces</li>
             </ul>
@@ -168,7 +180,7 @@ export default function HowItWorks() {
             <Steps
               items={[
                 {
-                  title: 'Install the app',
+                  title: INSTALL_URL ? 'Install the app' : 'Run your own copy',
                   body: INSTALL_URL ? (
                     <>
                       <Agreement />
@@ -181,8 +193,20 @@ export default function HowItWorks() {
                   ) : (
                     <>
                       <p>
-                        The install link isn&apos;t ready yet. Once it&apos;s here, you&apos;ll open it, choose your site and
-                        approve the permissions.
+                        Clone the{' '}
+                        {REPO_URL ? (
+                          <a href={REPO_URL} className="link">
+                            Lore repository
+                          </a>
+                        ) : (
+                          'Lore repository'
+                        )}{' '}
+                        and follow Run it yourself in its README. In short:
+                      </p>
+                      <CopyBlock text={RUN_YOUR_OWN} label="Copy the commands" />
+                      <p>
+                        Install on Confluence first, then Jira, so both share one installation. Forge AI use is billed to
+                        your developer account, so turn it on (LLM_ENABLED) only when you need it.
                       </p>
                       <Agreement />
                     </>

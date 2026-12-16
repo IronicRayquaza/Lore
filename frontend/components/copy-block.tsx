@@ -15,7 +15,7 @@ export function CopyBlock({ text, label }: { text: string; label: string }) {
   };
   return (
     <div className="mt-5 flex items-start gap-4 rounded-[12px] bg-ink p-5 text-white md:p-6">
-      <code className="min-w-0 grow py-1 font-mono text-[0.92rem] leading-relaxed [overflow-wrap:anywhere]">{text}</code>
+      <code className="min-w-0 grow whitespace-pre-line py-1 font-mono text-[0.92rem] leading-relaxed [overflow-wrap:anywhere]">{text}</code>
       <button
         type="button"
         onClick={copy}
