@@ -31,8 +31,7 @@ jobs:
         run: forge lint --non-interactive
       - run: npm test
       # Scores seed/recorded/ledger.json; reports only, never fails on a low score.
-      - run: npm run eval
-
+      - run: npm run eval -- --strict
   # Deploys main to the shared development environment.
   # Needs repo secrets FORGE_EMAIL and FORGE_API_TOKEN (a scoped token);
   # the job is skipped until they exist.
