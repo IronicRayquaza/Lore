@@ -101,13 +101,28 @@ export const kvsReviewLock: ReviewLock = {
       });
       return true;
     } catch (err) {
-      // Taken, or storage failed: either way no review happens now.
-      console.warn('review lock not acquired', key, err instanceof Error ? err.message : err);
-      return false;
+      if (isKeyConflict(err)) return false; // someone else is reviewing this dispute
+      // Storage refused the lock for another reason: review without it rather
+      // than block every review. The re-read in reviewDecision still stops a
+      // replay or a second verdict; only two at the same instant go unguarded.
+      console.warn('review lock unavailable, reviewing without it:', err instanceof Error ? err.message : err);
+      return true;
     }
   },
-  release: (key) => kvs.delete(LOCK_PREFIX + key),
+  async release(key) {
+    try {
+      await kvs.delete(LOCK_PREFIX + key);
+    } catch (err) {
+      console.warn('review lock not released (it expires):', err instanceof Error ? err.message : err);
+    }
+  },
 };
+
+/** FAIL_IF_EXISTS hit an existing key (HTTP 409, or a conflict/exists error code). */
+function isKeyConflict(err: unknown): boolean {
+  const e = err as { responseDetails?: { status?: number }; code?: unknown } | null;
+  return e?.responseDetails?.status === 409 || /exist|conflict/i.test(String(e?.code ?? ''));
+}
 
 /** In-process lock for tests. */
 export function memoryReviewLock(): ReviewLock & { held: Set<string> } {

@@ -8,7 +8,9 @@ vi.mock('@forge/kvs', () => {
   const kvs = {
     get: vi.fn(async (key: string) => store.get(key)),
     set: vi.fn(async (key: string, value: unknown, options?: { keyPolicy?: string }) => {
-      if (options?.keyPolicy === 'FAIL_IF_EXISTS' && store.has(key)) throw new Error('key exists');
+      if (options?.keyPolicy === 'FAIL_IF_EXISTS' && store.has(key)) {
+        throw Object.assign(new Error('key exists'), { code: 'KEY_ALREADY_EXISTS', responseDetails: { status: 409 } });
+      }
       store.set(key, value);
     }),
     delete: vi.fn(async (key: string) => void store.delete(key)),
@@ -71,5 +73,15 @@ describe('review log and lock in Forge storage', () => {
     });
     await kvsReviewLock.release('d1:d2');
     expect(await kvsReviewLock.acquire('d1:d2')).toBe(true);
+  });
+
+  it('reviews without the lock when storage refuses it for another reason', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(kvs.set).mockRejectedValueOnce(Object.assign(new Error('ttl not supported'), { responseDetails: { status: 400 } }));
+    expect(await kvsReviewLock.acquire('d9')).toBe(true);
+    vi.mocked(kvs.delete).mockRejectedValueOnce(new Error('kvs down'));
+    await expect(kvsReviewLock.release('d9')).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 });
