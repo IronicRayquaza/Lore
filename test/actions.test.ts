@@ -369,6 +369,23 @@ describe('real action layer', () => {
     expect(ACTION_SCHEMAS.getBlastRadius.output.parse({ decisionId: 'd', items: [], cachedAt: null }).incomplete).toBe(false);
   });
 
+  it('checkConflicts says when linked work could not all be checked (R09)', async () => {
+    const { repo } = await ledger();
+    const item = { ari: ISSUE, kind: 'jira-issue' as const, title: 'L-1', url: null, relation: 'linked issue', hops: 1 as const };
+    const plan = "We'll keep the session store in Postgres for now.";
+    const explain = async (blast: () => Promise<{ items: (typeof item)[]; incomplete: boolean; limits?: string[] }>) =>
+      (await createLedgerActions(repo, { canView: allowAll, blast }).checkConflicts({ plan })).findings[0]!.explanation;
+
+    expect(await explain(async () => ({ items: [item], incomplete: false }))).not.toMatch(/linked work|not checked|first 25/);
+    expect(await explain(async () => ({ items: [], incomplete: true }))).toMatch(/couldn't check all linked work/);
+    expect(await explain(async () => ({ items: [item], incomplete: false, limits: ['linked Jira work items are not checked on this site'] })))
+      .toMatch(/linked Jira work items are not checked on this site/);
+    // A failed lookup still never turns into approval.
+    expect(
+      (await createLedgerActions(repo, { canView: allowAll, blast: async () => { throw new Error('graph down'); } }).checkConflicts({ plan })).findings[0],
+    ).toMatchObject({ verdict: 'conflicts', atRisk: [] });
+  });
+
   it('listSubjects and listReviewQueue match the contract', async () => {
     const { actions, ids } = await ledger();
     const subjects = await actions.listSubjects({});

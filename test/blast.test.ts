@@ -72,6 +72,25 @@ describe('blast radius', () => {
     expect(incomplete).toBe(false); // a skipped lookup isn't a failed one
   });
 
+  it('says what it could not check: linked issues without a query key, items past the cap (R09)', async () => {
+    const noKey = await blastRadius(decision([pageSource]), { graph: fakeGraph(), pageWorkItemsKey: '', log: () => {} });
+    expect(noKey.limits).toEqual(['linked Jira work items are not checked on this site']);
+    const ok = await blastRadius(decision([pageSource]), { graph: fakeGraph(), pageWorkItemsKey: 'k', log: () => {} });
+    expect(ok.limits).toBeUndefined();
+    // 30 comment sources, each naming a different issue: only 25 fit.
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      ...pageSource,
+      id: `s${i}`,
+      ari: `ari:cloud:jira:c1:issue-comment/${i}/1`,
+      containerAri: `ari:cloud:jira:c1:issue/${i}`,
+      kind: 'jira-comment' as const,
+      url: `https://x/browse/L-${i}`,
+    }));
+    const capped = await blastRadius(decision(many), { graph: fakeGraph(), pageWorkItemsKey: 'k', log: () => {} });
+    expect(capped.items).toHaveLength(25);
+    expect(capped.limits).toEqual(['only the first 25 linked items are listed']);
+  });
+
   it('keeps the rest when one lookup fails', async () => {
     const log = vi.fn();
     const graph = fakeGraph({ people: new Error('Unknown type AtlassianUser') });

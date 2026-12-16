@@ -356,13 +356,22 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         const stale = staleUse?.decision;
         if (!named && !stale && usedCurrent.length === 0) continue;
         const excerpt = staleUse?.sentence ?? usedCurrent[0]?.sentence ?? naming ?? plan;
+        // A lookup that throws counts as incomplete: missing linked work must
+        // never read as "nothing at risk" (Astra R09).
+        const reach: BlastResult | null = stale
+          ? await blast(stale).catch(() => ({ items: [], incomplete: true }))
+          : null;
         const base = {
           subject,
           planExcerpt: excerpt.trim().slice(0, 500),
           current,
           supersededMatch: stale ?? null,
-          atRisk: stale ? (await blast(stale)).items : [],
+          atRisk: reach?.items ?? [],
         };
+        const coverage = [
+          ...(reach?.incomplete ? ["Lore couldn't check all linked work just now, so the work at risk may be missing items."] : []),
+          ...(reach?.limits?.length ? [`Not checked: ${reach.limits.join('; ')}.`] : []),
+        ].join(' ');
         const name = subject.canonicalName;
         const top = current.at(0);
         if (!top) {
@@ -378,7 +387,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           findings.push({
             ...base,
             verdict: 'conflicts' as const,
-            explanation: `The plan follows "${stale.choice}", which was superseded by "${winner.choice}" on ${winner.validFrom.slice(0, 10)}.`,
+            explanation: `The plan follows "${stale.choice}", which was superseded by "${winner.choice}" on ${winner.validFrom.slice(0, 10)}.${coverage ? ` ${coverage}` : ''}`.slice(0, 1000),
           });
         } else {
           // Agree only when the plan clearly uses a confirmed current choice. A

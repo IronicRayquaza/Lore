@@ -128,6 +128,12 @@ export interface BlastResult {
   items: AtRiskItem[];
   /** True if a lookup still failed after its retries: items may be missing some. */
   incomplete: boolean;
+  /**
+   * What wasn't looked at by design, in plain words: no persisted query key,
+   * or more items than fit. Not a failure, so not `incomplete`; the plan check
+   * says it so no one reads the list as complete (Astra R09).
+   */
+  limits?: string[];
 }
 
 export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Promise<BlastResult> {
@@ -189,5 +195,10 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
   }
 
   const seen = new Set<string>();
-  return { items: found.filter((i) => !seen.has(i.ari) && seen.add(i.ari)).slice(0, MAX_ITEMS), incomplete };
+  const unique = found.filter((i) => !seen.has(i.ari) && seen.add(i.ari));
+  const limits: string[] = [];
+  const hasPage = decision.sources.some((s) => parseSourceAri(s.ari)?.kind === 'confluence-page');
+  if (hasPage && !key) limits.push('linked Jira work items are not checked on this site');
+  if (unique.length > MAX_ITEMS) limits.push(`only the first ${MAX_ITEMS} linked items are listed`);
+  return { items: unique.slice(0, MAX_ITEMS), incomplete, ...(limits.length ? { limits } : {}) };
 }
