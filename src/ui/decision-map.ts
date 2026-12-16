@@ -32,8 +32,12 @@ export async function getMapSubjects(): Promise<MapSubjects> {
         id: subject.id,
         name: subject.canonicalName,
         aliases: subject.aliases,
-        // A confirmed decision repeats the choice it confirms.
-        current: [...new Set(current.map((d) => d.choice))],
+        // A confirmed decision repeats the choice it confirms. A decision still
+        // in review isn't current yet, so the list leaves it out (Astra R03),
+        // except where two decisions contradict: both sides stay visible.
+        current: [
+          ...new Set(current.filter((d) => contested || d.status !== 'proposed').map((d) => d.choice)),
+        ],
         changed: decisionCount > current.length,
         lastChangedAt,
         contested,

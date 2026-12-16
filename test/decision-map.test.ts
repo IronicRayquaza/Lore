@@ -19,6 +19,25 @@ describe('decision map', () => {
     expect(subjects.map((s) => s.contested).indexOf(false)).toBe(2);
   });
 
+  it('leaves a decision in review out of what stands, unless it is contested (Astra R03)', async () => {
+    const { subjects: real } = await actions.listSubjects({ limit: 200 });
+    const row = real.find((r) => r.current.length > 0)!;
+    const confirmed = { ...row.current[0]!, status: 'confirmed' as const, choice: 'After every merge' };
+    const pending = { ...confirmed, id: 'dec-pending', status: 'proposed' as const, choice: 'No releases in the holidays' };
+    const spy = vi.spyOn(actions, 'listSubjects').mockResolvedValue({
+      subjects: [
+        { ...row, current: [confirmed, pending], contested: false },
+        { ...row, subject: { ...row.subject, id: 'sub-x', canonicalName: 'x' }, current: [confirmed, pending], contested: true },
+      ],
+    });
+    const { subjects } = await getMapSubjects();
+    spy.mockRestore();
+    expect(subjects.map((s) => s.current)).toEqual([
+      ['After every merge', 'No releases in the holidays'], // contested, listed first
+      ['After every merge'],
+    ]);
+  });
+
   it('shows a confirmed choice once', async () => {
     const { subjects } = await getMapSubjects();
     expect(subjects.find((s) => s.name.toLowerCase() === 'payment provider')?.current).toEqual(['Adyen']);
