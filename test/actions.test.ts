@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ACTION_SCHEMAS } from '../packages/schema';
 import { choiceWords, createLedgerActions, singular, subjectWords, wordForms } from '../src/actions';
 import { draftToStorage } from '../src/actions/confluence';
+import { readUse } from '../src/actions/plan-reading';
 import { memoryReviewLog, undoReviews } from '../src/actions/review-log';
 import { allowAll, type CanView } from '../src/actions/visibility';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
@@ -87,6 +88,84 @@ describe('real action layer', () => {
     expect(out.findings[0].explanation).toContain('superseded by "Redis"');
     const ok = await actions.checkConflicts({ plan: 'Session storage goes in Redis.' });
     expect(ok.findings[0]?.verdict).toBe('agrees');
+  });
+
+  it('checkConflicts reads which way a plan goes, and agrees only on evidence (R04)', async () => {
+    const { actions } = await ledger();
+    const verdicts = async (plan: string, subjects?: string[]) =>
+      (await actions.checkConflicts({ plan, subjects })).findings.map((f) => f.verdict);
+    const matrix: [string, string[]][] = [
+      ['Use Postgres for session storage.', ['conflicts']],
+      ['Use Redis for session storage.', ['agrees']],
+      // Reversals: the target of "back to", "from X to Y" and "replace X with Y".
+      ['Move session storage from Redis back to Postgres.', ['conflicts']],
+      ['Move user sessions from Postgres to Redis.', ['agrees']],
+      ['Replace Redis with Postgres for the session store.', ['conflicts']],
+      ['Replace Postgres with Redis for the session store.', ['agrees']],
+      ['Keep the session store in Postgres instead of Redis.', ['conflicts']],
+      ['Keep the session store in Redis, not Postgres.', ['agrees']],
+      // A choice the ledger doesn't know, a negation, a comparison, history: no verdict.
+      ['Use DynamoDB for session storage.', []],
+      ['Do not use Postgres for session storage.', []],
+      ['Compare Redis and Postgres for session storage.', []],
+      ['Should the session store move to Postgres?', []],
+      ['The session store used to be Postgres; we add a dashboard for it.', []],
+      // Each subject is judged on its own sentences.
+      ['Use Redis for caching. Keep sessions in Postgres.', ['conflicts']],
+      ['Add a footer to the settings page.', []],
+    ];
+    for (const [plan, expected] of matrix) expect(await verdicts(plan), plan).toEqual(expected);
+    // With and without subject hints.
+    expect(await verdicts('Move session storage from Redis back to Postgres.', ['session storage'])).toEqual(['conflicts']);
+    expect(await verdicts('Use DynamoDB for session storage.', ['session storage'])).toEqual([]);
+    // The excerpt is the sentence that goes against the decision.
+    const out = await actions.checkConflicts({ plan: 'Use Redis for caching. Keep sessions in Postgres.' });
+    expect(out.findings[0]?.planExcerpt).toBe('Keep sessions in Postgres.');
+    // Several subjects in one plan: each gets its own verdict.
+    const both = await actions.checkConflicts({
+      plan: 'Keep the session store in Redis. Raise the public API rate limit to 600 requests per minute.',
+    });
+    expect(Object.fromEntries(both.findings.map((f) => [f.subject.canonicalName, f.verdict]))).toEqual({
+      'session storage': 'agrees',
+      'public API rate limit': 'contested',
+    });
+  });
+
+  it('reads how a sentence uses a choice it mentions', () => {
+    const use = (sentence: string, word: string) => {
+      const at = sentence.toLowerCase().indexOf(word.toLowerCase());
+      return readUse(sentence, at, at + word.length);
+    };
+    expect(use('Keep sessions in Postgres.', 'Postgres')).toBe('uses');
+    expect(use('Move sessions from Postgres to Redis.', 'Postgres')).toBe('leaves');
+    expect(use('Move sessions from Postgres to Redis.', 'Redis')).toBe('uses');
+    expect(use('Read sessions from Postgres.', 'Postgres')).toBe('uses');
+    expect(use("We won't keep sessions in Postgres.", 'Postgres')).toBe('leaves');
+    expect(use('Postgres is being replaced for sessions.', 'Postgres')).toBe('leaves');
+    expect(use('Postgres was replaced by Redis.', 'Redis')).toBe('uses');
+    expect(use('Stop storing sessions in Postgres.', 'Postgres')).toBe('leaves');
+    expect(use('The ADR says "keep sessions in Postgres" and we follow it.', 'Postgres')).toBe('unsure');
+    expect(use('Previously sessions lived in Postgres.', 'Postgres')).toBe('unsure');
+    expect(use('Postgres vs Redis for sessions.', 'Postgres')).toBe('unsure');
+  });
+
+  it('checkConflicts never agrees because of a proposal alone (R04)', async () => {
+    const { repo, actions } = await ledger();
+    const flags = await repo.createSubject('feature flag service');
+    await repo.insertDecision({
+      subjectId: flags.id,
+      choice: 'LaunchDarkly',
+      rationale: 'r',
+      quote: 'q',
+      ownerAri: null,
+      ownerName: 'Asha Rao',
+      confidence: 0.62,
+      status: 'proposed',
+      validFrom: '2026-12-01T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
+    });
+    const out = await actions.checkConflicts({ plan: 'Use LaunchDarkly for the feature flag service.' });
+    expect(out.findings.map((f) => f.verdict)).not.toContain('agrees');
   });
 
   it('checkConflicts finds the conflict when the plan never names the subject', async () => {

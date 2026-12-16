@@ -28,6 +28,7 @@ import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
+import { mentionsAny, usedWords } from './plan-reading';
 import { kvsReviewLog, type DecisionSnapshot, type ReviewLog } from './review-log';
 import { canSee, createUserCanView, visibleOnly, type CanView } from './visibility';
 
@@ -108,29 +109,63 @@ export function subjectWords(s: Subject): string[] {
 }
 
 /**
- * For a plan that names the subject: the choice has to show up by a word of its
- * own. A subject word inside the choice ("Redis removes sessions") proves
- * nothing, unless the choice has no other words.
+ * The words that show a plan picked this choice. A subject word inside the
+ * choice ("Redis removes sessions") proves nothing. A plan that names the
+ * subject may fall back to all the choice's words; one that doesn't name it
+ * may not.
  */
-function follows(text: string, words: string[], d: Decision): boolean {
-  const keys = new Set(words.map(singular));
+function choiceKeys(d: Decision, subjectKeys: string[], named: boolean): string[] {
+  const keys = new Set(subjectKeys.map(singular));
   const all = choiceWords(d.choice);
   const own = all.filter((w) => telling(w) && !keys.has(singular(w)));
-  return (own.length > 0 ? own : all).some((w) => mentions(text, w));
+  return own.length > 0 || !named ? own : all;
+}
+
+/** What a plan says about one subject's decisions, read sentence by sentence. */
+interface Evidence {
+  /** Decisions the plan uses, each with the first sentence that uses it. */
+  used: Map<string, { decision: Decision; sentence: string; words: string[] }>;
+  /** A sentence that names the subject, for the excerpt when nothing is used. */
+  naming?: string;
 }
 
 /**
- * For a plan that never names the subject: one sentence, or two in a row, has
- * to hold both a subject word and the choice. Either alone proves nothing.
+ * Only sentences about the subject count, so "Use Redis for caching" says
+ * nothing about sessions. A sentence that picks a choice without naming the
+ * subject counts when the sentence next to it names the subject and picks
+ * nothing itself ("Sign-in needs sessions. We will use Postgres.").
  */
-function followsNearby(sentences: string[], words: string[], d: Decision): string | undefined {
-  const keys = new Set(words.map(singular));
-  const choice = choiceWords(d.choice).filter((w) => telling(w) && !keys.has(singular(w)));
-  const has = (text: string, list: string[]) => list.some((w) => mentionsWord(text, w));
-  return sentences.find((s, i) => {
-    const around = [sentences[i - 1], s, sentences[i + 1]].filter(Boolean).join(' ');
-    return has(s, choice) && has(around, words);
+function readPlan(
+  sentences: string[],
+  subject: Subject,
+  decisions: Decision[],
+  named: boolean,
+): Evidence {
+  const words = subjectWords(subject);
+  const names = [subject.canonicalName, ...subject.aliases];
+  const spellings = named ? (w: string) => [w] : wordForms;
+  const keys = new Map(decisions.map((d) => [d.id, choiceKeys(d, words, named)]));
+  const picks = (s: string) => decisions.some((d) => mentionsAny(s, keys.get(d.id)!, spellings));
+  const about = sentences.map((s) => names.some((a) => mentions(s, a)) || words.some((w) => mentionsWord(s, w)));
+  // A plan found through a hint may never say the subject's words: read it all.
+  const hintOnly = !about.some(Boolean);
+  const counts = sentences.map(
+    (s, i) =>
+      hintOnly ||
+      about[i] ||
+      [i - 1, i + 1].some((j) => about[j] === true && !picks(sentences[j]!)),
+  );
+
+  const evidence: Evidence = { used: new Map(), naming: sentences.find((_, i) => about[i]) };
+  sentences.forEach((s, i) => {
+    if (!counts[i]) return;
+    for (const d of decisions) {
+      if (evidence.used.has(d.id)) continue;
+      const found = usedWords(s, keys.get(d.id)!, spellings);
+      if (found.length) evidence.used.set(d.id, { decision: d, sentence: s, words: found });
+    }
   });
+  return evidence;
 }
 
 /** Subjects looked up per plan without being named in it. */
@@ -277,20 +312,21 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       for (const subject of matched.values()) {
         const { decisions } = await timeline(subject.id);
         const current = decisions.filter(isCurrent).sort(newestFirst);
-        const words = subjectWords(subject);
-        const plannedIn = (d: Decision) =>
-          isUnnamed.has(subject.id)
-            ? followsNearby(sentences, words, d)
-            : follows(text, words, d)
-              ? (sentences.find((s) => follows(s, words, d)) ?? plan)
-              : undefined;
-        const followsCurrent = current.some((d) => plannedIn(d));
-        const stale = followsCurrent ? undefined : decisions.find((d) => d.validTo !== null && plannedIn(d));
-        if (isUnnamed.has(subject.id) && !followsCurrent && !stale) continue;
-        const excerpt =
-          (stale && plannedIn(stale)) ??
-          sentences.find((s) => [subject.canonicalName, ...subject.aliases].some((a) => mentions(s, a))) ??
-          plan;
+        const named = !isUnnamed.has(subject.id);
+        const { used, naming } = readPlan(sentences, subject, decisions, named);
+        const usedCurrent = current.flatMap((d) => used.get(d.id) ?? []);
+        // A replaced choice the plan uses, by a word no current choice shares
+        // (Postgres coming back as the current choice is not stale).
+        const currentWords = new Set(
+          current.flatMap((d) => choiceKeys(d, subjectWords(subject), named)).map(singular),
+        );
+        const staleUse = decisions
+          .filter((d) => d.validTo !== null)
+          .flatMap((d) => used.get(d.id) ?? [])
+          .find((u) => u.words.some((w) => !currentWords.has(singular(w))));
+        const stale = staleUse?.decision;
+        if (!named && !stale && usedCurrent.length === 0) continue;
+        const excerpt = staleUse?.sentence ?? usedCurrent[0]?.sentence ?? naming ?? plan;
         const base = {
           subject,
           planExcerpt: excerpt.trim().slice(0, 500),
@@ -316,12 +352,16 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
             explanation: `The plan follows "${stale.choice}", which was superseded by "${winner.choice}" on ${winner.validFrom.slice(0, 10)}.`,
           });
         } else {
+          // Agree only when the plan clearly uses a confirmed current choice. A
+          // proposal can't approve a plan, and a plan that names no choice, or
+          // only negates, compares or leaves one, gets no verdict: the skill
+          // reads a missing finding as "not checked", never as approval.
+          const match = usedCurrent.find((u) => u.decision.status === 'confirmed')?.decision;
+          if (!match) continue;
           findings.push({
             ...base,
             verdict: 'agrees' as const,
-            explanation: followsCurrent
-              ? `The plan matches the current decision on ${name}: "${top.choice}".`
-              : `Nothing in the plan goes against the current decision on ${name}: "${top.choice}".`,
+            explanation: `The plan matches the current decision on ${name}: "${match.choice}".`,
           });
         }
       }
