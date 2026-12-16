@@ -1,8 +1,13 @@
-// Review undo log (Member A). Every owner review records what it changed, so
-// the dev-only admin action "reopen:<nonce>" can put a site back exactly as it
-// was before anyone reviewed: e.g. "Public API rate limit" back to Contested
-// after the video is recorded, so judges can try the review themselves.
-import { kvs } from '@forge/kvs';
+// Review undo log (Member A). Every human review records who made it, when,
+// the verdict and what it changed, so the dev-only admin action
+// "reopen:<nonce>" can put a site back exactly as it was before anyone
+// reviewed: e.g. "Public API rate limit" back to Contested after the video is
+// recorded, so judges can try the review themselves.
+//
+// Astra R02: each entry is its own key, so two reviews saved at once can't
+// overwrite each other (the old single array was read-modify-write), and a
+// short-lived lock per dispute stops two people settling it at the same time.
+import { kvs, WhereConditions } from '@forge/kvs';
 import type { DecisionStatus } from '../../packages/schema';
 import type { LedgerRepo } from '../ledger/repo';
 
@@ -16,28 +21,53 @@ export interface ReviewEntry {
   at: number;
   decisionId: string;
   verdict: 'confirm' | 'reject';
+  /** Atlassian account id of the person who reviewed, from the Forge context. Missing on entries from before R02. */
+  reviewer?: string;
   /** Every decision the review touched, as it was before. */
   before: DecisionSnapshot[];
+  /** Every decision the review touched, as it was after. */
+  after?: DecisionSnapshot[];
   /** Edges the review created. */
   edgesAdded: string[];
 }
 
 export interface ReviewLog {
   append(entry: ReviewEntry): Promise<void>;
+  /** Oldest first. */
   all(): Promise<ReviewEntry[]>;
   clear(): Promise<void>;
 }
 
-const LOG_KEY = 'review:log';
-const MAX_ENTRIES = 200;
+/** Before R02 the whole log was one array under this key; still read and cleared. */
+const LEGACY_KEY = 'review:log';
+const ENTRY_PREFIX = 'review:entry:';
+
+const entryKey = (e: ReviewEntry) => `${ENTRY_PREFIX}${String(e.at).padStart(15, '0')}:${e.decisionId}`;
+
+async function entryKeys(): Promise<{ key: string; value: ReviewEntry }[]> {
+  const found: { key: string; value: ReviewEntry }[] = [];
+  let cursor: string | undefined;
+  do {
+    let query = kvs.query().where('key', WhereConditions.beginsWith(ENTRY_PREFIX)).limit(100);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany<ReviewEntry>();
+    found.push(...page.results);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return found;
+}
 
 export const kvsReviewLog: ReviewLog = {
-  async append(entry) {
-    const entries = (await kvs.get<ReviewEntry[]>(LOG_KEY)) ?? [];
-    await kvs.set(LOG_KEY, [...entries, entry].slice(-MAX_ENTRIES));
+  append: (entry) => kvs.set(entryKey(entry), entry),
+  async all() {
+    const legacy = (await kvs.get<ReviewEntry[]>(LEGACY_KEY)) ?? [];
+    const entries = (await entryKeys()).map((r) => r.value);
+    return [...legacy, ...entries].sort((a, b) => a.at - b.at);
   },
-  all: async () => (await kvs.get<ReviewEntry[]>(LOG_KEY)) ?? [],
-  clear: () => kvs.delete(LOG_KEY),
+  async clear() {
+    for (const { key } of await entryKeys()) await kvs.delete(key);
+    await kvs.delete(LEGACY_KEY);
+  },
 };
 
 /** In-memory log for tests. */
@@ -48,6 +78,44 @@ export function memoryReviewLog(): ReviewLog & { entries: ReviewEntry[] } {
     append: async (e) => void entries.push(e),
     all: async () => [...entries],
     clear: async () => void entries.splice(0),
+  };
+}
+
+/**
+ * One review of a dispute at a time. acquire is atomic and returns false when
+ * someone else holds the lock; a lock left behind by a crashed call expires.
+ */
+export interface ReviewLock {
+  acquire(key: string): Promise<boolean>;
+  release(key: string): Promise<void>;
+}
+
+const LOCK_PREFIX = 'review:lock:';
+
+export const kvsReviewLock: ReviewLock = {
+  async acquire(key) {
+    try {
+      await kvs.set(LOCK_PREFIX + key, Date.now(), {
+        keyPolicy: 'FAIL_IF_EXISTS',
+        ttl: { value: 60, unit: 'SECONDS' },
+      });
+      return true;
+    } catch (err) {
+      // Taken, or storage failed: either way no review happens now.
+      console.warn('review lock not acquired', key, err instanceof Error ? err.message : err);
+      return false;
+    }
+  },
+  release: (key) => kvs.delete(LOCK_PREFIX + key),
+};
+
+/** In-process lock for tests. */
+export function memoryReviewLock(): ReviewLock & { held: Set<string> } {
+  const held = new Set<string>();
+  return {
+    held,
+    acquire: async (key) => (held.has(key) ? false : (held.add(key), true)),
+    release: async (key) => void held.delete(key),
   };
 }
 

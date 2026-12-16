@@ -29,7 +29,7 @@ import { LedgerRepo } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
 import { mentionsAny, usedWords } from './plan-reading';
-import { kvsReviewLog, type DecisionSnapshot, type ReviewLog } from './review-log';
+import { kvsReviewLock, kvsReviewLog, type DecisionSnapshot, type ReviewLock, type ReviewLog } from './review-log';
 import { canSee, createUserCanView, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
@@ -40,6 +40,13 @@ export interface LedgerActionDeps {
   blast?: (decision: Decision) => Promise<BlastResult>;
   /** Where reviews record what they changed, so they can be undone. */
   reviewLog?: ReviewLog;
+  /** One review of a dispute at a time (Astra R02). */
+  reviewLock?: ReviewLock;
+  /**
+   * Atlassian account id of the person reviewing, from the Forge resolver
+   * context (never from the payload). reviewDecision refuses without it.
+   */
+  reviewer?: string;
 }
 
 type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
@@ -235,6 +242,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
   const canView = deps.canView ?? createUserCanView();
   const blast = deps.blast ?? ((d: Decision) => blastRadius(d));
   const reviewLog = deps.reviewLog ?? kvsReviewLog;
+  const reviewLock = deps.reviewLock ?? kvsReviewLock;
 
   // Visibility-aware reads: nothing from a page or issue the viewer can't open.
   const currentOn = async (subjectId: string) => {
@@ -317,7 +325,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     return false;
   }
 
-  return {
+  const actions: PrecedentActions = {
     async getCurrentDecision(input) {
       const { subject: text } = ACTION_SCHEMAS.getCurrentDecision.input.parse(input);
       const subject = await findVisibleSubject(text);
@@ -537,39 +545,87 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     // Same rule as the mock until T21 settles it: confirming one side of a
     // contradiction resolves it. The newer side supersedes the older;
     // confirming the older side rejects the newer.
+    //
+    // Astra R02, policy D5 ("record and guard"): the reviewer comes from the
+    // Forge context and is recorded with every verdict. Only a decision still
+    // waiting for a person can be reviewed: a proposal, or either side of an
+    // unresolved contradiction. One review of a dispute at a time; a replay or
+    // a competing verdict that arrives after the first changes nothing and
+    // returns the decision as it now stands. A dispute whose other side this
+    // reviewer can't open is not theirs to settle.
     async reviewDecision(input) {
       const { decisionId, verdict } = ACTION_SCHEMAS.reviewDecision.input.parse(input);
-      const decision = await getDecision(decisionId);
-      const rival = await rivalOf(decision);
-      const closes =
-        verdict === 'confirm'
-          ? (await repo.edgesTouching([decision.id])).filter((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id)
-          : [];
-
-      // Snapshot everything this review may change, for the undo log.
-      const touched = [decision.id, ...(rival ? [rival.id] : []), ...closes.map((e) => e.toId)];
-      const before: DecisionSnapshot[] = [];
-      for (const id of new Set(touched)) {
-        const d = await repo.getDecision(id);
-        if (d) before.push({ id: d.id, status: d.status, validTo: d.validTo });
+      const reviewer = deps.reviewer;
+      if (!reviewer) throw new Error('reviewDecision: no reviewer in the Forge context');
+      const seen = await getDecision(decisionId);
+      const seenRival = await rivalOf(seen);
+      if (await hasHiddenRival(seen)) {
+        throw new Error('reviewDecision: the other side of this dispute is not visible to you');
       }
-      const edgesAdded: string[] = [];
-
-      await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
-      // An unsure SUPERSEDES sent this decision to review without closing the
-      // older one; the owner's confirmation completes it.
-      for (const e of closes) await repo.closeValidity(e.toId, decision.validFrom);
-      if (verdict === 'confirm' && rival) {
-        if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
-          await repo.closeValidity(rival.id, decision.validFrom);
-          const edge = await repo.addEdge({ fromId: decision.id, toId: rival.id, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1 });
-          edgesAdded.push(edge.id);
-        } else {
-          await repo.setStatus(rival.id, 'rejected');
-        }
+      const lockKey = seenRival ? [seen.id, seenRival.id].sort().join(':') : seen.id;
+      if (!(await reviewLock.acquire(lockKey))) {
+        return output('reviewDecision', { decision: await getDecision(seen.id) });
       }
-      await reviewLog.append({ at: Date.now(), decisionId: decision.id, verdict, before, edgesAdded });
-      return output('reviewDecision', { decision: await getDecision(decision.id) });
+      try {
+        return await settle(seen.id, seenRival?.id ?? null, verdict, reviewer);
+      } finally {
+        await reviewLock.release(lockKey);
+      }
     },
   };
+
+  /** A current decision on the other side of a contradiction that this viewer can't open. */
+  async function hasHiddenRival(decision: Decision): Promise<boolean> {
+    if (!isCurrent(decision)) return false;
+    for (const e of await repo.edgesTouching([decision.id])) {
+      if (e.type !== 'CONTRADICTS' || (e.fromId !== decision.id && e.toId !== decision.id)) continue;
+      const other = await repo.getDecision(e.fromId === decision.id ? e.toId : e.fromId);
+      if (other && isCurrent(other) && !(await canSee(canView, other))) return true;
+    }
+    return false;
+  }
+
+  /** The review itself, run while holding the dispute's lock, on fresh reads. */
+  async function settle(decisionId: string, seenRivalId: string | null, verdict: 'confirm' | 'reject', reviewer: string) {
+    const decision = await getDecision(decisionId);
+    const rival = await rivalOf(decision);
+    const waiting = isCurrent(decision) && (decision.status === 'proposed' || rival !== null);
+    // Changed since the reviewer saw it (settled, or a different dispute now): leave it.
+    if (!waiting || (rival?.id ?? null) !== seenRivalId) return output('reviewDecision', { decision });
+    const closes =
+      verdict === 'confirm'
+        ? (await repo.edgesTouching([decision.id])).filter((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id)
+        : [];
+
+    // Snapshot everything this review may change, for the undo log.
+    const touched = [decision.id, ...(rival ? [rival.id] : []), ...closes.map((e) => e.toId)];
+    const before: DecisionSnapshot[] = [];
+    for (const id of new Set(touched)) {
+      const d = await repo.getDecision(id);
+      if (d) before.push({ id: d.id, status: d.status, validTo: d.validTo });
+    }
+    const edgesAdded: string[] = [];
+
+    await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
+    // An unsure SUPERSEDES sent this decision to review without closing the
+    // older one; the owner's confirmation completes it.
+    for (const e of closes) await repo.closeValidity(e.toId, decision.validFrom);
+    if (verdict === 'confirm' && rival) {
+      if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
+        await repo.closeValidity(rival.id, decision.validFrom);
+        const edge = await repo.addEdge({ fromId: decision.id, toId: rival.id, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1 });
+        edgesAdded.push(edge.id);
+      } else {
+        await repo.setStatus(rival.id, 'rejected');
+      }
+    }
+    const after: DecisionSnapshot[] = [];
+    for (const d of await repo.getDecisions(before.map((s) => s.id))) {
+      after.push({ id: d.id, status: d.status, validTo: d.validTo });
+    }
+    await reviewLog.append({ at: Date.now(), decisionId: decision.id, verdict, reviewer, before, after, edgesAdded });
+    return output('reviewDecision', { decision: await getDecision(decision.id) });
+  }
+
+  return actions;
 }

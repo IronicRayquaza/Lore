@@ -3,7 +3,7 @@ import { ACTION_SCHEMAS } from '../packages/schema';
 import { choiceWords, createLedgerActions, singular, subjectWords, wordForms } from '../src/actions';
 import { draftToStorage } from '../src/actions/confluence';
 import { readUse } from '../src/actions/plan-reading';
-import { memoryReviewLog, undoReviews } from '../src/actions/review-log';
+import { memoryReviewLock, memoryReviewLog, undoReviews } from '../src/actions/review-log';
 import { allowAll, type CanView } from '../src/actions/visibility';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
 import { applyLabels } from '../src/resolve/supersede';
@@ -12,6 +12,9 @@ import { createSqliteExecutor } from './helpers/sqlite-executor';
 const PAGE = 'ari:cloud:confluence:c1:page/1';
 const ISSUE = 'ari:cloud:jira:c1:issue/10';
 const COMMENT = 'ari:cloud:jira:c1:issue-comment/10/20';
+
+/** A signed-in reviewer with in-memory review log and lock (Astra R02). */
+const reviewing = (reviewer = 'acct-asha') => ({ reviewer, reviewLog: memoryReviewLog(), reviewLock: memoryReviewLock() });
 
 async function ledger() {
   let clock = Date.parse('2026-12-12T00:00:00Z');
@@ -44,7 +47,7 @@ async function ledger() {
   const r600 = await add(rate.id, '600 requests per minute', '2026-12-01', { status: 'proposed' });
   await repo.addEdge({ fromId: r600.id, toId: r100.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.85 });
 
-  return { repo, actions: createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) }), ids: { postgres, redis, r100, r600, sessions, rate } };
+  return { repo, actions: createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), ...reviewing() }), ids: { postgres, redis, r100, r600, sessions, rate } };
 }
 
 describe('real action layer', () => {
@@ -523,7 +526,7 @@ describe('real action layer', () => {
   it('reopen undoes reviews exactly, putting a settled contradiction back to Contested', async () => {
     const { repo, ids } = await ledger();
     const reviewLog = memoryReviewLog();
-    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), reviewLog });
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), ...reviewing(), reviewLog });
     const before = await actions.getCurrentDecision({ subject: 'rate limit' });
     expect(before.contested).toBe(true);
 
@@ -545,7 +548,7 @@ describe('real action layer', () => {
   it('reopen also undoes a reject and a confirm that closed an older decision', async () => {
     const { repo, ids } = await ledger();
     const reviewLog = memoryReviewLog();
-    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), reviewLog });
+    const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }), ...reviewing(), reviewLog });
     await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'reject' });
     await actions.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' });
     await undoReviews(repo, reviewLog);
@@ -619,5 +622,144 @@ describe('real action layer', () => {
   it('picks the words that name a choice', () => {
     expect(choiceWords('Postgres full-text search')).toEqual(['postgres', 'full-text', 'search']);
     expect(choiceWords('After every merge')).toEqual(['merge']);
+  });
+});
+
+describe('accountable reviews (Astra R02, policy D5: record and guard)', () => {
+  const quiet = { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) };
+  const statuses = async (repo: LedgerRepo) =>
+    Object.fromEntries((await repo.exportAll()).decisions.map((d) => [d.choice, [d.status, d.validTo]]));
+
+  it('refuses a verdict with no reviewer in the Forge context and changes nothing', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { ...quiet, reviewLog, reviewLock: memoryReviewLock() });
+    const before = await statuses(repo);
+    await expect(actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' })).rejects.toThrow(/no reviewer/);
+    expect(await statuses(repo)).toEqual(before);
+    expect(reviewLog.entries).toEqual([]);
+  });
+
+  it('records who reviewed, when, the verdict and the state before and after', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { ...quiet, ...reviewing('acct-ben'), reviewLog });
+    await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' });
+    expect(reviewLog.entries).toHaveLength(1);
+    const [entry] = reviewLog.entries;
+    expect(entry).toMatchObject({ decisionId: ids.r600.id, verdict: 'confirm', reviewer: 'acct-ben' });
+    expect(typeof entry!.at).toBe('number');
+    expect(entry!.before).toEqual(
+      expect.arrayContaining([
+        { id: ids.r600.id, status: 'proposed', validTo: null },
+        { id: ids.r100.id, status: 'confirmed', validTo: null },
+      ]),
+    );
+    expect(entry!.after).toEqual(
+      expect.arrayContaining([
+        { id: ids.r600.id, status: 'confirmed', validTo: null },
+        { id: ids.r100.id, status: 'confirmed', validTo: ids.r600.validFrom },
+      ]),
+    );
+  });
+
+  it('a replay changes nothing the second time', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { ...quiet, ...reviewing(), reviewLog });
+    await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' });
+    const settled = await statuses(repo);
+    const edges = (await repo.exportAll()).edges.length;
+    const again = await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' });
+    expect(again.decision.status).toBe('confirmed');
+    expect(await statuses(repo)).toEqual(settled);
+    expect((await repo.exportAll()).edges).toHaveLength(edges);
+    expect(reviewLog.entries).toHaveLength(1);
+  });
+
+  it('an opposite verdict after the dispute is settled is refused without a change', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { ...quiet, ...reviewing(), reviewLog });
+    await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' });
+    const settled = await statuses(repo);
+    const reject = await actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'reject' });
+    expect(reject.decision.status).toBe('confirmed');
+    const keepOld = await actions.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' });
+    expect(keepOld.decision.validTo).toBe(ids.r600.validFrom);
+    expect(await statuses(repo)).toEqual(settled);
+    expect(reviewLog.entries).toHaveLength(1);
+    expect((await repo.current(ids.rate.id)).map((d) => d.choice)).toEqual(['600 requests per minute']);
+  });
+
+  it('two reviewers settling one dispute at once: one verdict wins, the subject keeps one answer', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const reviewLock = memoryReviewLock();
+    const asha = createLedgerActions(repo, { ...quiet, reviewer: 'acct-asha', reviewLog, reviewLock });
+    const ben = createLedgerActions(repo, { ...quiet, reviewer: 'acct-ben', reviewLog, reviewLock });
+    await Promise.all([
+      asha.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' }),
+      ben.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' }),
+    ]);
+    expect(reviewLog.entries).toHaveLength(1);
+    expect(await repo.current(ids.rate.id)).toHaveLength(1);
+    expect(reviewLock.held.size).toBe(0);
+  });
+
+  it('a dispute someone else is reviewing right now is left alone', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const reviewLock = memoryReviewLock();
+    await reviewLock.acquire([ids.r600.id, ids.r100.id].sort().join(':'));
+    const actions = createLedgerActions(repo, { ...quiet, reviewer: 'acct-ben', reviewLog, reviewLock });
+    const out = await actions.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' });
+    expect(out.decision.status).toBe('confirmed');
+    expect((await repo.getDecision(ids.r600.id))?.status).toBe('proposed');
+    expect(reviewLog.entries).toEqual([]);
+  });
+
+  it('releases the lock when a review fails part way', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLock = memoryReviewLock();
+    const broken = memoryReviewLog();
+    broken.append = async () => {
+      throw new Error('kvs down');
+    };
+    const actions = createLedgerActions(repo, { ...quiet, reviewer: 'acct-asha', reviewLog: broken, reviewLock });
+    await expect(actions.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' })).rejects.toThrow('kvs down');
+    expect(reviewLock.held.size).toBe(0);
+  });
+
+  it('a reviewer who cannot open the other side of a dispute cannot settle it', async () => {
+    const { repo } = await ledger();
+    const sla = await repo.createSubject('support response time');
+    const base = { rationale: 'r', ownerAri: null, confidence: 0.9 } as const;
+    const hidden = await repo.insertDecision({
+      ...base,
+      subjectId: sla.id,
+      choice: '4 hours',
+      quote: 'We answer in 4 hours.',
+      status: 'confirmed',
+      validFrom: '2026-10-01T00:00:00.000Z',
+      source: { ari: COMMENT, containerAri: ISSUE, kind: 'jira-comment', version: null, url: 'https://x/browse/L-3', title: 'L-3' },
+    });
+    const open = await repo.insertDecision({
+      ...base,
+      subjectId: sla.id,
+      choice: '1 hour',
+      quote: 'We answer in 1 hour.',
+      status: 'proposed',
+      validFrom: '2026-12-01T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 3, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    await repo.addEdge({ fromId: open.id, toId: hidden.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.9 });
+    const pageOnly: CanView = async (ari) => ari.startsWith('ari:cloud:confluence');
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { canView: pageOnly, blast: quiet.blast, reviewer: 'acct-ben', reviewLog, reviewLock: memoryReviewLock() });
+    await expect(actions.reviewDecision({ decisionId: open.id, verdict: 'confirm' })).rejects.toThrow(/not visible/);
+    expect((await repo.getDecision(hidden.id))?.validTo).toBeNull();
+    expect((await repo.getDecision(open.id))?.status).toBe('proposed');
+    expect(reviewLog.entries).toEqual([]);
   });
 });
