@@ -89,23 +89,49 @@ export function createUserCanView(deps: UserCanViewDeps = {}): CanView {
     if (!result) {
       const check: Check =
         ref.kind === 'confluence-page' ? () => checkPage(ref.pageId) : () => checkComment(ref.issueId, ref.commentId);
+      // A failed check rejects (it is not a "no"): canSee hides the source and
+      // checkVisible reports that something couldn't be checked (Astra re-audit R01).
       result = run(() => withRetry(check, sleep)).then(viewable);
-      // A failed check hides the decision rather than leaking it.
-      result = result.catch(() => false);
+      result.catch(() => {}); // handled by whoever awaits it
       cache.set(key, result);
     }
     return result;
   };
 }
 
-/** True when the viewer can open at least one source of the decision. */
+/** Can the viewer open a source of this decision: yes, no, or unknown (every source that wasn't a no failed to check). */
+async function sight(canView: CanView, decision: Decision): Promise<'yes' | 'no' | 'unknown'> {
+  let failed = false;
+  for (const s of decision.sources) {
+    try {
+      if (await canView(s.ari)) return 'yes';
+    } catch {
+      failed = true;
+    }
+  }
+  return failed ? 'unknown' : 'no';
+}
+
+/** True when the viewer can open at least one source of the decision. A check that fails hides it. */
 export async function canSee(canView: CanView, decision: Decision): Promise<boolean> {
-  // A check that throws hides the source: a failed lookup never shows anything.
-  for (const s of decision.sources) if (await canView(s.ari).catch(() => false)) return true;
-  return false;
+  return (await sight(canView, decision)) === 'yes';
 }
 
 export async function visibleOnly(canView: CanView, decisions: Decision[]): Promise<Decision[]> {
-  const keep = await Promise.all(decisions.map((d) => canSee(canView, d)));
-  return decisions.filter((_, i) => keep[i]);
+  return (await checkVisible(canView, decisions)).visible;
+}
+
+/**
+ * The decisions the viewer can see, and those whose check failed: hidden too,
+ * but the caller must not treat the answer as complete (Astra re-audit R01).
+ */
+export async function checkVisible(
+  canView: CanView,
+  decisions: Decision[],
+): Promise<{ visible: Decision[]; unchecked: Decision[] }> {
+  const seen = await Promise.all(decisions.map((d) => sight(canView, d)));
+  return {
+    visible: decisions.filter((_, i) => seen[i] === 'yes'),
+    unchecked: decisions.filter((_, i) => seen[i] === 'unknown'),
+  };
 }

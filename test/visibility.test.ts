@@ -40,13 +40,14 @@ describe('createUserCanView (R01)', () => {
     expect(await restricted(OTHER_COMMENT)).toBe(true);
   });
 
-  it('hides a deleted or forbidden comment, and a check that failed', async () => {
+  it('hides a deleted or forbidden comment, and reports a check that failed as a failure', async () => {
     statuses[commentPath('10', '20')] = 403;
     expect(await createUserCanView()(COMMENT)).toBe(false);
+    // A failure is not a "no": callers hide the source and know they couldn't check (re-audit R01).
     statuses[commentPath('10', '20')] = 503;
-    expect(await createUserCanView()(COMMENT)).toBe(false);
+    await expect(createUserCanView()(COMMENT)).rejects.toThrow(/HTTP 503/);
     statuses[commentPath('10', '20')] = 0;
-    expect(await createUserCanView()(COMMENT)).toBe(false);
+    await expect(createUserCanView()(COMMENT)).rejects.toThrow();
     // A failure is not remembered beyond the call: the next check asks again.
     statuses = {};
     expect(await createUserCanView()(COMMENT)).toBe(true);

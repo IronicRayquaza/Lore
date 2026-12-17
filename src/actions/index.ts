@@ -30,7 +30,7 @@ import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
 import { mentionsAny, usedWords } from './plan-reading';
 import { kvsReviewLock, kvsReviewLog, type DecisionSnapshot, type ReviewLock, type ReviewLog } from './review-log';
-import { canSee, createUserCanView, visibleOnly, type CanView } from './visibility';
+import { canSee, checkVisible, createUserCanView, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
   postPageComment?: PostPageComment;
@@ -267,11 +267,20 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     return standing(current, await repo.edgesTouching(current.map((d) => d.id)));
   };
   const decisionsForContent = async (ari: string) => visibleOnly(canView, await repo.decisionsForContent(ari));
-  async function timeline(subjectId: string): Promise<{ decisions: Decision[]; edges: Edge[] }> {
+  /**
+   * A subject's decisions and edges the viewer can see. uncheckedCurrent: a
+   * current decision whose permission check failed, so the answer may be
+   * missing a side (never named, but never read as agreement either).
+   */
+  async function timeline(subjectId: string): Promise<{ decisions: Decision[]; edges: Edge[]; uncheckedCurrent: boolean }> {
     const all = await repo.timeline(subjectId);
-    const decisions = await visibleOnly(canView, all.decisions);
+    const { visible: decisions, unchecked } = await checkVisible(canView, all.decisions);
     const ids = new Set(decisions.map((d) => d.id));
-    return { decisions, edges: all.edges.filter((e) => ids.has(e.fromId) && ids.has(e.toId)) };
+    return {
+      decisions,
+      edges: all.edges.filter((e) => ids.has(e.fromId) && ids.has(e.toId)),
+      uncheckedCurrent: unchecked.some(isCurrent),
+    };
   }
   async function visibleDecision(id: string): Promise<Decision | null> {
     const d = await repo.getDecision(id);
@@ -387,7 +396,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
 
       const findings = [];
       for (const subject of matched.values()) {
-        const { decisions, edges } = await timeline(subject.id);
+        const { decisions, edges, uncheckedCurrent } = await timeline(subject.id);
         if (decisions.length === 0) continue; // nothing this viewer may see: don't name it
         const current = standing(decisions.filter(isCurrent), edges).sort(newestFirst);
         const named = !isUnnamed.has(subject.id);
@@ -449,8 +458,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           // proposal can't approve a plan, and a plan that names no choice, or
           // only negates, compares or leaves one, gets no verdict: the skill
           // reads a missing finding as "not checked", never as approval.
+          // Nor when a current decision on the subject couldn't be checked for
+          // this viewer: it may be the other side of a dispute (re-audit R01).
           const match = usedCurrent.find((u) => u.decision.status === 'confirmed')?.decision;
-          if (!match) continue;
+          if (!match || uncheckedCurrent) continue;
           findings.push({
             ...base,
             verdict: 'agrees' as const,

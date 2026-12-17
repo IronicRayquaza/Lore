@@ -55,7 +55,7 @@ describe('viewer checks at scale (Astra R08)', () => {
     expect(stats.maxInFlight).toBeLessThanOrEqual(MAX_CHECKS_IN_FLIGHT);
   });
 
-  it('retries once after a 429, honouring Retry-After up to a cap; a second 429 hides', async () => {
+  it('retries once after a 429, honouring Retry-After up to a cap; a second 429 is a failed check', async () => {
     const sleep = vi.fn(async () => {});
     const headers = { get: (h: string) => (h === 'Retry-After' ? '30' : null) };
     const answers = [{ ok: false, status: 429, headers }, ok];
@@ -64,7 +64,7 @@ describe('viewer checks at scale (Astra R08)', () => {
     expect(sleep).toHaveBeenCalledWith(2000);
 
     const limited = createUserCanView({ checkPage: async () => ({ ok: false, status: 429, headers }), sleep });
-    expect(await limited('ari:cloud:confluence:c1:page/2')).toBe(false);
+    await expect(limited('ari:cloud:confluence:c1:page/2')).rejects.toThrow(/HTTP 429/); // hidden by canSee, and reported as unchecked
   });
 
   it('a Map over 250 subjects: few queries, one check per source, bounded, cut after access', async () => {

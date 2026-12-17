@@ -266,6 +266,36 @@ describe('real action layer', () => {
     expect(out.current.map((d) => d.choice).sort()).toEqual(['100 requests per minute', '600 requests per minute']);
   });
 
+  it('a failed permission check never turns a dispute into agreement (re-audit R01)', async () => {
+    const { repo, ids } = await ledger(); // Redis is from a Jira comment
+    const dynamo = await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: 'DynamoDB', rationale: 'r', quote: 'We use DynamoDB.', ownerAri: null, confidence: 0.8,
+      status: 'proposed', validFrom: '2026-12-10T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    await repo.addEdge({ fromId: dynamo.id, toId: ids.redis.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.9 });
+    const plan = { plan: 'Use Redis for session storage.' };
+    const blastQuiet = async () => ({ items: [], incomplete: false });
+    const both = createLedgerActions(repo, { canView: allowAll, blast: blastQuiet });
+    expect((await both.checkConflicts(plan)).findings.map((f) => f.verdict)).toEqual(['contested']);
+
+    const pageCheckFails: CanView = async (ari) => {
+      if (ari.startsWith('ari:cloud:confluence')) throw new Error('confluence: HTTP 503');
+      return true;
+    };
+    const failing = createLedgerActions(repo, { canView: pageCheckFails, blast: blastQuiet });
+    const out = await failing.checkConflicts(plan);
+    expect(out.findings.map((f) => f.verdict)).not.toContain('agrees');
+    expect(JSON.stringify(out)).not.toContain('DynamoDB');
+
+    // A plain "no" is different: the viewer may not see DynamoDB, so the visible answer stands.
+    const pageDenied: CanView = async (ari) => !ari.startsWith('ari:cloud:confluence');
+    const denied = createLedgerActions(repo, { canView: pageDenied, blast: blastQuiet });
+    const answer = await denied.checkConflicts(plan);
+    expect(answer.findings.map((f) => f.verdict)).toEqual(['agrees']);
+    expect(JSON.stringify(answer)).not.toContain('DynamoDB');
+  });
+
   it('checkConflicts finds the conflict when the plan never names the subject', async () => {
     const { actions } = await ledger();
     const verdicts = async (plan: string) => (await actions.checkConflicts({ plan })).findings.map((f) => f.verdict);
