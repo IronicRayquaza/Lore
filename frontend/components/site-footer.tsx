@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef } from 'react';
 import { fitBlur, foldSheet, svgPoints } from '@/lib/fold';
 import { ADD_LABEL, ADD_URL, HELP_URL, REPO_URL, VIDEO_URL } from '@/lib/site';
 import { Arrow } from './arrow';
+import { Logo } from './logo';
 
 const SHADE_BLUR = 22;
 
@@ -73,7 +74,8 @@ export function SiteFooter() {
       <TurningEdge />
       <div className="gutter grid gap-x-8 gap-y-12 pt-12 pb-10 md:grid-cols-12 md:pt-14">
         <div className="md:col-span-7 md:pr-6">
-          <p className="display title-lg max-w-[24ch]">
+          <Logo />
+          <p className="display title-lg mt-8 max-w-[24ch]">
             Find out which of your decisions <em className="font-slant font-light tracking-[-0.05em]">still stand.</em>
           </p>
           <Link href={ADD_URL} className="btn mt-8">

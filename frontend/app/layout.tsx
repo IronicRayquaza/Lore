@@ -13,9 +13,12 @@ const description =
   'Lore finds the decisions in your Confluence pages and Jira comments, and shows when a newer one has replaced the one you are reading.';
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://lore-decisions.vercel.app'),
   title: { default: 'Lore: know which team decision still stands', template: '%s | Lore' },
   description,
-  openGraph: { title: 'Lore: know which team decision still stands', description, type: 'website', siteName: 'Lore' },
+  openGraph: { title: 'Lore: know which team decision still stands', description, type: 'website', siteName: 'Lore', images: ['/og-image.png'] },
+  twitter: { card: 'summary_large_image', images: ['/og-image.png'] },
+  icons: { icon: [{ url: '/favicon.ico', sizes: '48x48' }, { url: '/favicon.svg', type: 'image/svg+xml' }], apple: '/apple-touch-icon.png' },
 };
 export const viewport: Viewport = { themeColor: '#eaf2fb' };
 

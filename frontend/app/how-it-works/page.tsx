@@ -33,13 +33,13 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Steps({ items }: { items: Array<{ title: string; body: ReactNode }> }) {
+function Steps({ items, start = 1 }: { items: Array<{ title: string; body: ReactNode }>; start?: number }) {
   return (
-    <ol className="mt-10 border-b border-line md:mt-14">
+    <ol start={start} className="mt-10 border-b border-line md:mt-14">
       {items.map((item, i) => (
         <li key={item.title} className="grid gap-x-8 gap-y-3 border-t border-line py-7 md:grid-cols-12 md:py-9">
           <p className="display title-md text-lilac-deep md:col-span-1" aria-hidden="true">
-            {i + 1}
+            {start + i}
           </p>
           <h3 className="display title-md md:col-span-6">{item.title}</h3>
           <div className="space-y-4 md:col-span-5">{item.body}</div>
@@ -164,21 +164,26 @@ export default function HowItWorks() {
           <SectionHead title="Set up Lore on your Atlassian site.">
             {!INSTALL_URL && (
               <p>
-                Lore isn&apos;t open for installs yet. To try it now, run your own copy from the source code: it takes a few
+                Lore isn&apos;t open for public use yet. To try it now, run your own copy from the source code: it takes a few
                 commands and runs under your own Atlassian developer account.
               </p>
             )}
-            <p className="title-sm">What you need before you start</p>
-            <ul className="space-y-2">
-              <li>An Atlassian Cloud site with Confluence and Jira</li>
-              <li>Permission to install apps on that site</li>
-              {!INSTALL_URL && <li>Node.js 22 or later, and the Forge CLI, signed in with forge login</li>}
-              <li>Rovo turned on for the site, if you want to ask the Lore agent or connect Claude Code</li>
-              <li>For the sample content, permission to create Jira projects and Confluence spaces</li>
-            </ul>
           </SectionHead>
             <Steps
+              start={0}
               items={[
+                {
+                  title: 'What you need before you start',
+                  body: (
+                    <ul className="space-y-2">
+                      <li>An Atlassian Cloud site with Confluence and Jira</li>
+                      <li>Permission to install apps on that site</li>
+                      {!INSTALL_URL && <li>Node.js 22 or later, and the Forge CLI, signed in with forge login</li>}
+                      <li>Rovo turned on for the site, if you want to ask the Lore agent or connect Claude Code</li>
+                      <li>For the sample content, permission to create Jira projects and Confluence spaces</li>
+                    </ul>
+                  ),
+                },
                 {
                   title: INSTALL_URL ? 'Install the app' : 'Run your own copy',
                   body: INSTALL_URL ? (
