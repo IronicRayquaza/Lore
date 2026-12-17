@@ -7,6 +7,7 @@
 // Astra R02: each entry is its own key, so two reviews saved at once can't
 // overwrite each other (the old single array was read-modify-write), and a
 // short-lived lock per dispute stops two people settling it at the same time.
+import { randomUUID } from 'node:crypto';
 import { kvs, WhereConditions } from '@forge/kvs';
 import type { DecisionStatus } from '../../packages/schema';
 import type { LedgerRepo } from '../ledger/repo';
@@ -82,35 +83,38 @@ export function memoryReviewLog(): ReviewLog & { entries: ReviewEntry[] } {
 }
 
 /**
- * One review of a dispute at a time. acquire is atomic and returns false when
- * someone else holds the lock; a lock left behind by a crashed call expires.
+ * One review of a dispute at a time. acquire is atomic: it returns a token,
+ * or null when someone else holds the lock, and throws when storage can't
+ * say (so no review runs unguarded; Astra re-audit R02). A lock left behind by
+ * a crashed call expires. release frees the lock only if it still holds this
+ * token, so a slow review can't free a lock someone took after it expired.
  */
 export interface ReviewLock {
-  acquire(key: string): Promise<boolean>;
-  release(key: string): Promise<void>;
+  acquire(key: string): Promise<string | null>;
+  release(key: string, token: string): Promise<void>;
 }
 
 const LOCK_PREFIX = 'review:lock:';
 
 export const kvsReviewLock: ReviewLock = {
   async acquire(key) {
+    const token = randomUUID();
     try {
-      await kvs.set(LOCK_PREFIX + key, Date.now(), {
+      await kvs.set(LOCK_PREFIX + key, token, {
         keyPolicy: 'FAIL_IF_EXISTS',
         ttl: { value: 60, unit: 'SECONDS' },
       });
-      return true;
+      return token;
     } catch (err) {
-      if (isKeyConflict(err)) return false; // someone else is reviewing this dispute
-      // Storage refused the lock for another reason: review without it rather
-      // than block every review. The re-read in reviewDecision still stops a
-      // replay or a second verdict; only two at the same instant go unguarded.
-      console.warn('review lock unavailable, reviewing without it:', err instanceof Error ? err.message : err);
-      return true;
+      if (isKeyConflict(err)) return null; // someone else is reviewing this dispute
+      console.warn('review lock unavailable:', err instanceof Error ? err.message : err);
+      throw new Error('review: storage is unavailable, so nothing was changed; try again in a moment', { cause: err });
     }
   },
-  async release(key) {
+  async release(key, token) {
     try {
+      // Not atomic, but only a lock that expired between these two calls is at risk.
+      if ((await kvs.get(LOCK_PREFIX + key)) !== token) return;
       await kvs.delete(LOCK_PREFIX + key);
     } catch (err) {
       console.warn('review lock not released (it expires):', err instanceof Error ? err.message : err);
@@ -125,12 +129,20 @@ function isKeyConflict(err: unknown): boolean {
 }
 
 /** In-process lock for tests. */
-export function memoryReviewLock(): ReviewLock & { held: Set<string> } {
-  const held = new Set<string>();
+export function memoryReviewLock(): ReviewLock & { held: Map<string, string> } {
+  const held = new Map<string, string>();
+  let next = 0;
   return {
     held,
-    acquire: async (key) => (held.has(key) ? false : (held.add(key), true)),
-    release: async (key) => void held.delete(key),
+    acquire: async (key) => {
+      if (held.has(key)) return null;
+      const token = `t${++next}`;
+      held.set(key, token);
+      return token;
+    },
+    release: async (key, token) => {
+      if (held.get(key) === token) held.delete(key);
+    },
   };
 }
 

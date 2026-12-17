@@ -577,13 +577,14 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         throw new Error('reviewDecision: the other side of this dispute is not visible to you');
       }
       const lockKey = seenRival ? [seen.id, seenRival.id].sort().join(':') : seen.id;
-      if (!(await reviewLock.acquire(lockKey))) {
+      const token = await reviewLock.acquire(lockKey); // throws if storage can't say: nothing changes
+      if (token === null) {
         return output('reviewDecision', { decision: await getDecision(seen.id) });
       }
       try {
         return await settle(seen.id, seenRival?.id ?? null, verdict, reviewer);
       } finally {
-        await reviewLock.release(lockKey);
+        await reviewLock.release(lockKey, token);
       }
     },
   };
@@ -603,16 +604,28 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
   async function settle(decisionId: string, seenRivalId: string | null, verdict: 'confirm' | 'reject', reviewer: string) {
     const decision = await getDecision(decisionId);
     const rival = await rivalOf(decision);
-    const waiting = isCurrent(decision) && (decision.status === 'proposed' || rival !== null);
+    // Decisions this one replaces that still stand: closed by a confirm.
+    const replaces: Decision[] = [];
+    for (const e of await repo.edgesTouching([decision.id])) {
+      if (e.type !== 'SUPERSEDES' || e.fromId !== decision.id) continue;
+      const older = await repo.getDecision(e.toId);
+      if (older && isCurrent(older)) replaces.push(older);
+    }
+    // A confirm cut off after setting the status (Forge SQL has no
+    // transactions) left a confirmed decision whose predecessor still stands;
+    // confirming again finishes it (Astra re-audit R03).
+    const unfinished = verdict === 'confirm' && decision.status === 'confirmed' && replaces.length > 0;
+    const waiting = isCurrent(decision) && (decision.status === 'proposed' || rival !== null || unfinished);
     // Changed since the reviewer saw it (settled, or a different dispute now): leave it.
     if (!waiting || (rival?.id ?? null) !== seenRivalId) return output('reviewDecision', { decision });
-    const closes =
-      verdict === 'confirm'
-        ? (await repo.edgesTouching([decision.id])).filter((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id)
-        : [];
+    const closes = verdict === 'confirm' ? replaces : [];
+    // Every decision this review changes must be one this reviewer can open (Astra re-audit R02).
+    for (const d of [...(rival ? [rival] : []), ...closes]) {
+      if (!(await canSee(canView, d))) throw new Error('reviewDecision: a decision this review would change is not visible to you');
+    }
 
     // Snapshot everything this review may change, for the undo log.
-    const touched = [decision.id, ...(rival ? [rival.id] : []), ...closes.map((e) => e.toId)];
+    const touched = [decision.id, ...(rival ? [rival.id] : []), ...closes.map((d) => d.id)];
     const before: DecisionSnapshot[] = [];
     for (const id of new Set(touched)) {
       const d = await repo.getDecision(id);
@@ -623,7 +636,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
     // An unsure SUPERSEDES sent this decision to review without closing the
     // older one; the owner's confirmation completes it.
-    for (const e of closes) await repo.closeValidity(e.toId, decision.validFrom);
+    for (const d of closes) await repo.closeValidity(d.id, decision.validFrom);
     if (verdict === 'confirm' && rival) {
       if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
         await repo.closeValidity(rival.id, decision.validFrom);

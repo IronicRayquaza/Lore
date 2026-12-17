@@ -735,6 +735,63 @@ describe('accountable reviews (Astra R02, policy D5: record and guard)', () => {
     expect(reviewLock.held.size).toBe(0);
   });
 
+  it('storage refusing the lock leaves the ledger untouched (re-audit R02)', async () => {
+    const { repo, ids } = await ledger();
+    const reviewLog = memoryReviewLog();
+    const reviewLock = { acquire: async () => { throw new Error('review: storage is unavailable, so nothing was changed'); }, release: vi.fn(async () => {}) };
+    const asha = createLedgerActions(repo, { ...quiet, reviewer: 'acct-asha', reviewLog, reviewLock });
+    const ben = createLedgerActions(repo, { ...quiet, reviewer: 'acct-ben', reviewLog, reviewLock });
+    const results = await Promise.allSettled([
+      asha.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' }),
+      ben.reviewDecision({ decisionId: ids.r100.id, verdict: 'confirm' }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(reviewLog.entries).toEqual([]);
+    expect(reviewLock.release).not.toHaveBeenCalled();
+    expect((await repo.current(ids.rate.id)).map((d) => d.choice).sort()).toEqual(['100 requests per minute', '600 requests per minute']);
+  });
+
+  it('a reviewer who cannot open the decision a replacement would close cannot confirm it (re-audit R02)', async () => {
+    const { repo, ids } = await ledger(); // Redis comes from a Jira comment
+    const dynamo = await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: 'DynamoDB', rationale: 'r', quote: 'We use DynamoDB.', ownerAri: null, confidence: 0.62,
+      status: 'proposed', validFrom: '2026-12-10T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    await applyLabels(repo, dynamo, [ids.redis], [{ existingId: ids.redis.id, relation: 'SUPERSEDES', confidence: 0.99 }]);
+    const pageOnly: CanView = async (ari) => ari.startsWith('ari:cloud:confluence');
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { canView: pageOnly, blast: quiet.blast, reviewer: 'acct-ben', reviewLog, reviewLock: memoryReviewLock() });
+    await expect(actions.reviewDecision({ decisionId: dynamo.id, verdict: 'confirm' })).rejects.toThrow(/not visible/);
+    expect((await repo.getDecision(ids.redis.id))?.validTo).toBeNull();
+    expect((await repo.getDecision(dynamo.id))?.status).toBe('proposed');
+    expect(reviewLog.entries).toEqual([]);
+  });
+
+  it('a confirm cut off part way is finished by confirming again (re-audit R03)', async () => {
+    const { repo, ids } = await ledger();
+    const dynamo = await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: 'DynamoDB', rationale: 'r', quote: 'We use DynamoDB.', ownerAri: null, confidence: 0.62,
+      status: 'proposed', validFrom: '2026-12-10T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    await applyLabels(repo, dynamo, [ids.redis], [{ existingId: ids.redis.id, relation: 'SUPERSEDES', confidence: 0.99 }]);
+    const reviewLog = memoryReviewLog();
+    const actions = createLedgerActions(repo, { ...quiet, reviewer: 'acct-asha', reviewLog, reviewLock: memoryReviewLock() });
+    const close = repo.closeValidity.bind(repo);
+    const spy = vi.spyOn(repo, 'closeValidity').mockImplementationOnce(async () => { throw new Error('sql: connection reset'); });
+    await expect(actions.reviewDecision({ decisionId: dynamo.id, verdict: 'confirm' })).rejects.toThrow('connection reset');
+    expect((await repo.current(ids.sessions.id)).map((d) => d.choice).sort()).toEqual(['DynamoDB', 'Redis']);
+    spy.mockImplementation(close);
+    await actions.reviewDecision({ decisionId: dynamo.id, verdict: 'confirm' });
+    expect((await repo.current(ids.sessions.id)).map((d) => d.choice)).toEqual(['DynamoDB']);
+    expect((await repo.getDecision(ids.redis.id))?.validTo).toBe(dynamo.validFrom);
+    expect(reviewLog.entries).toHaveLength(1);
+    // A third confirm changes nothing.
+    await actions.reviewDecision({ decisionId: dynamo.id, verdict: 'confirm' });
+    expect(reviewLog.entries).toHaveLength(1);
+  });
+
   it('a reviewer who cannot open the other side of a dispute cannot settle it', async () => {
     const { repo } = await ledger();
     const sla = await repo.createSubject('support response time');

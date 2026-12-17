@@ -64,24 +64,34 @@ describe('review log and lock in Forge storage', () => {
   });
 
   it('lets one reviewer hold a dispute at a time, with an expiry', async () => {
-    expect(await kvsReviewLock.acquire('d1:d2')).toBe(true);
-    expect(await kvsReviewLock.acquire('d1:d2')).toBe(false);
-    expect(await kvsReviewLock.acquire('d3')).toBe(true);
-    expect(vi.mocked(kvs.set)).toHaveBeenCalledWith('review:lock:d1:d2', expect.any(Number), {
+    const token = await kvsReviewLock.acquire('d1:d2');
+    expect(token).toEqual(expect.any(String));
+    expect(await kvsReviewLock.acquire('d1:d2')).toBeNull();
+    expect(await kvsReviewLock.acquire('d3')).toEqual(expect.any(String));
+    expect(vi.mocked(kvs.set)).toHaveBeenCalledWith('review:lock:d1:d2', token, {
       keyPolicy: 'FAIL_IF_EXISTS',
       ttl: { value: 60, unit: 'SECONDS' },
     });
-    await kvsReviewLock.release('d1:d2');
-    expect(await kvsReviewLock.acquire('d1:d2')).toBe(true);
+    await kvsReviewLock.release('d1:d2', token!);
+    expect(await kvsReviewLock.acquire('d1:d2')).toEqual(expect.any(String));
   });
 
-  it('reviews without the lock when storage refuses it for another reason', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('refuses to review when storage refuses the lock for another reason (re-audit R02)', async () => {
     vi.mocked(kvs.set).mockRejectedValueOnce(Object.assign(new Error('ttl not supported'), { responseDetails: { status: 400 } }));
-    expect(await kvsReviewLock.acquire('d9')).toBe(true);
+    await expect(kvsReviewLock.acquire('d9')).rejects.toThrow(/nothing was changed/);
+    expect(store.has('review:lock:d9')).toBe(false);
+  });
+
+  it('releases only its own lock, not one taken after it expired', async () => {
+    const mine = await kvsReviewLock.acquire('d1');
+    store.delete('review:lock:d1'); // expired
+    const theirs = await kvsReviewLock.acquire('d1');
+    await kvsReviewLock.release('d1', mine!);
+    expect(store.get('review:lock:d1')).toBe(theirs);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(kvs.delete).mockRejectedValueOnce(new Error('kvs down'));
-    await expect(kvsReviewLock.release('d9')).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledTimes(2);
+    await expect(kvsReviewLock.release('d1', theirs!)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 });
