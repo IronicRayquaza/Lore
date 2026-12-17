@@ -249,6 +249,21 @@ describe('real action layer', () => {
       source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'T' },
     });
     await expect(actions.draftPageUpdate({ decisionId: flag.id, pageAri: PAGE, post: false })).rejects.toThrow(/not confirmed/);
+    // Not the current answer anywhere, but still reviewable and in the history (Astra re-audit R03).
+    const now = await actions.getCurrentDecision({ subject: 'feature flag service' });
+    expect(now.subject?.id).toBe(flags.id);
+    expect(now.current).toEqual([]);
+    expect((await actions.listSubjects({})).subjects.find((s) => s.subject.id === flags.id)?.current).toEqual([]);
+    expect((await actions.checkConflicts({ plan: 'Use LaunchDarkly for the feature flag service.' })).findings.map((f) => f.verdict)).not.toContain('agrees');
+    expect((await actions.listReviewQueue({})).items.map((i) => i.decision.id)).toContain(flag.id);
+    expect((await actions.getDecisionHistory({ subject: 'feature flag service' })).decisions.map((d) => d.id)).toEqual([flag.id]);
+  });
+
+  it('both sides of an open contradiction stay visible, even when one is a proposal', async () => {
+    const { actions } = await ledger();
+    const out = await actions.getCurrentDecision({ subject: 'public API rate limit' });
+    expect(out.contested).toBe(true);
+    expect(out.current.map((d) => d.choice).sort()).toEqual(['100 requests per minute', '600 requests per minute']);
   });
 
   it('checkConflicts finds the conflict when the plan never names the subject', async () => {

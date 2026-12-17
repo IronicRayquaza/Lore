@@ -184,17 +184,25 @@ function readPlan(
 }
 
 /**
- * What stands on a subject: its current decisions, less any proposal still
- * waiting to replace a confirmed one (a SUPERSEDES that review hasn't
- * confirmed). Such a proposal stays in the review queue and the history; it
- * is never shown as the answer until someone confirms it (Astra R03).
+ * What stands on a subject: its confirmed current decisions, plus a proposal
+ * only as one side of an open contradiction with another current decision
+ * (so a dispute shows both sides). A proposal on its own, or one waiting to
+ * replace a confirmed decision (a SUPERSEDES that review hasn't confirmed),
+ * stays in the review queue and the history and is never the answer until
+ * someone confirms it (Astra R03, re-audit 17 Dec).
  */
 export function standing(current: Decision[], edges: Edge[]): Decision[] {
+  const ids = new Set(current.map((d) => d.id));
   const confirmed = new Set(current.filter((d) => d.status === 'confirmed').map((d) => d.id));
   const waiting = new Set(
     edges.filter((e) => e.type === 'SUPERSEDES' && confirmed.has(e.toId)).map((e) => e.fromId),
   );
-  return current.filter((d) => d.status !== 'proposed' || !waiting.has(d.id));
+  const disputed = new Set(
+    edges
+      .filter((e) => e.type === 'CONTRADICTS' && e.fromId !== e.toId && ids.has(e.fromId) && ids.has(e.toId))
+      .flatMap((e) => [e.fromId, e.toId]),
+  );
+  return current.filter((d) => d.status !== 'proposed' || (disputed.has(d.id) && !waiting.has(d.id)));
 }
 
 /**
@@ -255,7 +263,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
   // Visibility-aware reads: nothing from a page or issue the viewer can't open.
   const currentOn = async (subjectId: string) => {
     const current = await visibleOnly(canView, await repo.current(subjectId));
-    return current.length < 2 ? current : standing(current, await repo.edgesTouching(current.map((d) => d.id)));
+    if (current.every((d) => d.status === 'confirmed')) return current;
+    return standing(current, await repo.edgesTouching(current.map((d) => d.id)));
   };
   const decisionsForContent = async (ari: string) => visibleOnly(canView, await repo.decisionsForContent(ari));
   async function timeline(subjectId: string): Promise<{ decisions: Decision[]; edges: Edge[] }> {
