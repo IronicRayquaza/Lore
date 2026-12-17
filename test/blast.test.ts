@@ -163,11 +163,12 @@ describe('blast radius', () => {
     const down = () => vi.fn<GraphRequest>(async () => { throw unavailable(); });
     const at = (iso: string) => () => new Date(iso);
 
-    it('saves each successful lookup and says the result is fresh', async () => {
+    it('saves only the linked-issues lookup and says the result is fresh', async () => {
       const { cache, saved } = memoryCache();
       const result = await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
       expect(result.cachedAt).toBeNull();
-      expect(saved.size).toBe(3); // linked issues, page people, one owner's teams
+      // People and teams are never saved: nothing can recheck them for another viewer (Astra re-audit §05).
+      expect(saved.size).toBe(1);
       for (const key of saved.keys()) expect(key).toMatch(/^twg:[a-z]+:[0-9a-f]{64}$/);
     });
 
@@ -177,9 +178,54 @@ describe('blast radius', () => {
       const result = await blastRadius(decision([pageSource]), {
         ...quiet, graph: down(), cache, canOpenIssue: async () => true, now: at('2026-12-16T17:11:00.000Z'),
       });
-      expect(result.items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue', 'page owner', 'contributor', "owner's team"]);
+      expect(result.items.map((i) => i.relation)).toEqual(['linked issue', 'linked issue']); // no saved people or teams
       expect(result.cachedAt).toBe('2026-12-16T15:26:00.000Z');
       expect(result.incomplete).toBe(true); // still not checked just now
+    });
+
+    it('never reuses a saved result after a denial, only after a temporary failure', async () => {
+      const { cache } = memoryCache();
+      // Viewer A fills the cache.
+      await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
+      // Viewer B is refused by the graph; even if Jira would let B open the issues, nothing saved is shown.
+      const denied = vi.fn<GraphRequest>(async () => { throw new Error('teamwork graph: HTTP 403'); });
+      const canOpenIssue = vi.fn(async () => true);
+      const result = await blastRadius(decision([pageSource]), { ...quiet, graph: denied, cache, canOpenIssue, now: at('2026-12-16T17:11:00.000Z') });
+      expect(result).toMatchObject({ items: [], incomplete: true, cachedAt: null });
+      expect(canOpenIssue).not.toHaveBeenCalled();
+    });
+
+    it('shows viewer B no saved people or teams from viewer A, and only the issues B can open', async () => {
+      const { cache } = memoryCache();
+      await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache, now: at('2026-12-16T15:26:00.000Z') });
+      const result = await blastRadius(decision([pageSource]), {
+        ...quiet, graph: down(), cache, canOpenIssue: async () => false, now: at('2026-12-16T17:11:00.000Z'),
+      });
+      expect(result.items).toEqual([]);
+      expect(result.incomplete).toBe(true);
+    });
+
+    it('ignores a malformed saved result', async () => {
+      const bad: unknown[] = [
+        { at: '2026-12-16T15:26:00.000Z' }, // no items
+        { at: 'not a date', items: [] },
+        { at: '2026-12-20T00:00:00.000Z', items: [] }, // from the future
+        { at: '2026-12-16T15:26:00.000Z', items: [{ ari: 'ari:cloud:identity::user/u1', kind: 'user', title: 'Asha', url: null, relation: 'page owner', hops: 1 }] },
+        { at: '2026-12-16T15:26:00.000Z', items: 'nope' },
+      ];
+      for (const entry of bad) {
+        const cache: GraphCache = { get: async () => entry as GraphCacheEntry, set: async () => {} };
+        const result = await blastRadius(decision([pageSource]), {
+          ...quiet, graph: down(), cache, canOpenIssue: async () => true, now: at('2026-12-16T17:11:00.000Z'),
+        });
+        expect(result).toMatchObject({ items: [], incomplete: true, cachedAt: null });
+      }
+    });
+
+    it('does not hold the answer open while a save is slow', async () => {
+      const cache: GraphCache = { get: async () => undefined, set: () => new Promise<void>(() => {}) }; // never settles
+      const result = await blastRadius(decision([pageSource]), { ...quiet, graph: fakeGraph(), cache });
+      expect(result.items).toHaveLength(5);
     });
 
     it('uses saved results only for the lookups that failed', async () => {
@@ -191,7 +237,7 @@ describe('blast radius', () => {
       });
       expect(result.items.map((i) => i.title)).toEqual([
         'LUMEN-1 Add an index to the session table', 'LUMEN-2 Nightly job', 'Asha Rao', 'Checkout',
-      ]); // fresh people (Ben Ortiz gone), saved linked issues
+      ]); // fresh people (Ben Ortiz gone) and teams, saved linked issues
       expect(result.cachedAt).toBe('2026-12-16T15:26:00.000Z');
     });
 

@@ -14,13 +14,15 @@
 // lookup that still fails marks the result incomplete, so the page can say
 // "Couldn't check linked work right now" instead of "No linked work found".
 //
-// Outages of the graph last minutes, longer than any retry, so each
-// successful lookup is also saved (KVS, a week) and a lookup that still fails
-// falls back to its last good result, with cachedAt saying when that was. The
-// result stays incomplete: nothing was checked just now. Saved results are
-// shared across viewers, so a saved Jira work item is shown only if this
-// viewer can open it (Jira, not the graph, answers that); page people and
-// teams belong to a page the viewer can already open.
+// Outages of the graph last minutes, longer than any retry, so a successful
+// linked-issues lookup is also saved (KVS, a week), and if that lookup later
+// fails with a temporary error it falls back to the saved result, with
+// cachedAt saying when that was. The result stays incomplete: nothing was
+// checked just now. Saved results are shared across viewers, so each saved
+// Jira work item is shown only if this viewer can open it (Jira, not the
+// graph, answers that). Never after a denial or any other non-temporary
+// error. Page people and teams are never saved: nothing outside the graph can
+// recheck them for another viewer (Astra re-audit, 17 Dec, §05).
 import { createHash } from 'node:crypto';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
@@ -121,6 +123,10 @@ export interface GraphCache {
 
 /** Saved results older than this are not shown. */
 const CACHE_DAYS = 7;
+/** How long an answer waits for its save before going without it. */
+const SAVE_WAIT_MS = 1000;
+/** Clock drift allowed on a saved timestamp. */
+const FUTURE_SLACK_MS = 5 * 60_000;
 
 export const kvsGraphCache: GraphCache = {
   get: async (key) => (await kvs.get<GraphCacheEntry>(key)) ?? undefined,
@@ -128,10 +134,25 @@ export const kvsGraphCache: GraphCache = {
 };
 
 /** KVS keys can't hold the '/' in an ARI, so the ARI is hashed. */
-const cacheKey = (lookup: 'issues' | 'people' | 'teams', ari: string) =>
+const cacheKey = (lookup: 'issues', ari: string) =>
   `twg:${lookup}:${createHash('sha256').update(ari).digest('hex')}`;
 
 const ISSUE_ARI = /^ari:cloud:jira:[^:]+:issue\/(\d+)$/;
+
+/** A saved entry fit to use at `nowMs`: a real, recent, non-future time and only Jira work items. */
+function usableEntry(entry: unknown, nowMs: number): GraphCacheEntry | null {
+  const e = obj(entry);
+  const at = str(e['at']);
+  const taken = at ? Date.parse(at) : NaN;
+  if (!Number.isFinite(taken) || taken > nowMs + FUTURE_SLACK_MS || nowMs - taken > CACHE_DAYS * 86_400_000) return null;
+  const items = e['items'];
+  if (!Array.isArray(items)) return null;
+  const ok = items.every((i) => {
+    const item = obj(i);
+    return item['kind'] === 'jira-issue' && ISSUE_ARI.test(str(item['ari']) ?? '') && typeof item['title'] === 'string';
+  });
+  return ok ? { at: at!, items: items as AtRiskItem[] } : null;
+}
 
 /** Can the signed-in user open this Jira work item? Asks Jira, which works when the graph is down. */
 export async function canOpenIssueAsUser(ari: string): Promise<boolean> {
@@ -209,12 +230,14 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
   const saves: Promise<void>[] = [];
   const found: AtRiskItem[] = [];
 
-  async function attempt<T>(what: string, run: () => Promise<T>): Promise<T | null> {
+  /** Runs a lookup with retries; on failure says whether the last error was temporary. */
+  async function attempt<T>(what: string, run: () => Promise<T>): Promise<{ value: T } | { transient: boolean }> {
     for (let tries = 0; ; tries++) {
       try {
-        return await run();
+        return { value: await run() };
       } catch (error) {
-        if (tries < RETRY_WAITS_MS.length && retriesLeft > 0 && isTransientGraphError(error)) {
+        const transient = isTransientGraphError(error);
+        if (tries < RETRY_WAITS_MS.length && retriesLeft > 0 && transient) {
           retriesLeft--;
           log(`blast radius: ${what} failed, retrying`, error);
           await sleep(RETRY_WAITS_MS[tries]!);
@@ -222,38 +245,42 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
         }
         log(`blast radius: ${what} failed`, error);
         incomplete = true;
-        return null;
+        return { transient };
       }
     }
   }
 
-  /** A failed lookup's last good result, if recent; saved Jira work items rechecked for this viewer. */
+  /** Saved linked issues for a lookup that failed for now; each rechecked for this viewer. */
   async function saved(storeKey: string): Promise<AtRiskItem[]> {
-    let entry: GraphCacheEntry | undefined;
+    let entry: GraphCacheEntry | null;
     try {
-      entry = await cache.get(storeKey);
+      entry = usableEntry(await cache.get(storeKey), now().getTime());
     } catch (error) {
       log('blast radius: reading the saved result failed', error);
       return [];
     }
-    if (!entry || now().getTime() - Date.parse(entry.at) > CACHE_DAYS * 86_400_000) return [];
-    const open = await Promise.all(
-      entry.items.map((item) => (item.kind === 'jira-issue' ? canOpenIssue(item.ari).catch(() => false) : true)),
-    );
+    if (!entry) return [];
+    const open = await Promise.all(entry.items.map((item) => canOpenIssue(item.ari).catch(() => false)));
     if (cachedAt === null || Date.parse(entry.at) < Date.parse(cachedAt)) cachedAt = entry.at;
     return entry.items.filter((_, i) => open[i]);
   }
 
-  /** Runs one lookup; saves what it finds, or falls back to what was saved. */
-  async function lookup(what: string, storeKey: string, run: () => Promise<AtRiskItem[]>): Promise<AtRiskItem[]> {
-    const fresh = await attempt(what, run);
-    if (fresh === null) return saved(storeKey);
+  /** A lookup that is never saved or reused: empty if it fails. */
+  async function live(what: string, run: () => Promise<AtRiskItem[]>): Promise<AtRiskItem[]> {
+    const result = await attempt(what, run);
+    return 'value' in result ? result.value : [];
+  }
+
+  /** The linked-issues lookup: saved when it works, reused only after a temporary failure. */
+  async function savedLookup(what: string, storeKey: string, run: () => Promise<AtRiskItem[]>): Promise<AtRiskItem[]> {
+    const result = await attempt(what, run);
+    if (!('value' in result)) return result.transient ? saved(storeKey) : [];
     saves.push(
       cache
-        .set(storeKey, { at: now().toISOString(), items: fresh })
+        .set(storeKey, { at: now().toISOString(), items: result.value.filter((i) => i.kind === 'jira-issue') })
         .catch((error: unknown) => log('blast radius: saving the result failed', error)),
     );
-    return fresh;
+    return result.value;
   }
 
   for (const source of decision.sources) {
@@ -273,12 +300,12 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
 
     if (key) {
       found.push(
-        ...(await lookup('linked issues', cacheKey('issues', source.ari), async () =>
+        ...(await savedLookup('linked issues', cacheKey('issues', source.ari), async () =>
           workItemsFrom(await graph(PAGE_WORK_ITEMS, { queryKey: key, queryParams: { id: source.ari } })),
         )),
       );
     }
-    const pagePeople = await lookup('page people', cacheKey('people', source.ari), async () => {
+    const pagePeople = await live('page people', async () => {
       const data = obj(await graph(PAGE_PEOPLE, { id: source.ari }));
       return [...people(data['owners'], 'page owner'), ...people(data['contributors'], 'contributor')];
     });
@@ -286,13 +313,18 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
     const owners = pagePeople.filter((p) => p.relation === 'page owner');
     for (const owner of owners.slice(0, MAX_TEAMS_FOR)) {
       found.push(
-        ...(await lookup('owner teams', cacheKey('teams', owner.ari), async () =>
+        ...(await live('owner teams', async () =>
           teams(await graph(USER_TEAMS, { userId: owner.ari })),
         )),
       );
     }
   }
-  await Promise.all(saves);
+  // Saving is a bonus: wait briefly so it usually lands, never hold the answer for it.
+  if (saves.length) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(saves), new Promise<void>((resolve) => (timer = setTimeout(resolve, SAVE_WAIT_MS)))]);
+    clearTimeout(timer);
+  }
 
   const seen = new Set<string>();
   const unique = found.filter((i) => !seen.has(i.ari) && seen.add(i.ari));
