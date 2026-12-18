@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { actions } from '../src/agent/actions';
-import { NO_FINDING_NOTE, checkConflicts, draftPageUpdate, getCurrentDecision, getDecisionHistory } from '../src/agent/handlers';
+import { NO_FINDING_NOTE, checkConflicts, standsNote, draftPageUpdate, getCurrentDecision, getDecisionHistory } from '../src/agent/handlers';
 import demoSite from '../src/agent/mock/demo-site.json';
 import { createSeedLedger } from '../src/agent/mock/seed-ledger';
 import { pageAriFrom } from '../src/agent/page-ref';
+import type { Decision } from '../packages/schema';
 
 const items = demoSite.items as Record<string, { id: string; url: string }>;
 const forge = { installContext: `ari:cloud:confluence::site/${demoSite.cloudId}` };
@@ -53,6 +54,31 @@ describe('get-decision-history', () => {
       edges: [{ type: 'SUPERSEDES' }, { type: 'REFINES' }],
       ...sample,
     });
+  });
+});
+
+describe('what stands in a history (found live on bjsa)', () => {
+  const made = (id: string, choice: string, status: string) =>
+    ({ id, choice, status, validTo: null }) as unknown as Decision;
+  const redis = made('r', 'Redis', 'confirmed');
+  const expiry = made('e', 'Redis with 30-minute inactivity expiry', 'proposed');
+
+  it('names what stands and keeps a decision in review out of it', () => {
+    const note = standsNote([redis], [redis, expiry]);
+    expect(note).toContain('What stands now: "Redis".');
+    expect(note).toContain('Waiting for review, not current: "Redis with 30-minute inactivity expiry"');
+  });
+
+  it('adds the note to the history reply when a decision is in review', async () => {
+    vi.spyOn(actions, 'getDecisionHistory').mockResolvedValue({
+      subject: { canonicalName: 'User session storage' } as never,
+      decisions: [redis, expiry],
+      edges: [],
+    });
+    vi.spyOn(actions, 'getCurrentDecision').mockResolvedValue({ subject: null, current: [redis], contested: false });
+    const reply = await getDecisionHistory({ subject: 'session storage' });
+    expect(reply).toMatchObject({ note: expect.stringContaining('What stands now: "Redis".') });
+    expect(reply).toMatchObject({ note: expect.stringContaining('Waiting for review, not current') });
   });
 });
 

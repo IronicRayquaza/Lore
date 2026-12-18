@@ -37,7 +37,9 @@ const SUBJECT_HELP = 'Give a subject of 1 to 200 characters, for example "sessio
 async function answer<T extends object>(name: string, run: () => Promise<T>): Promise<Reply<T>> {
   try {
     const result = await run();
-    return SAMPLE && !('error' in result) ? { ...result, note: SAMPLE_NOTE } : result;
+    if (!SAMPLE || 'error' in result) return result;
+    const own = 'note' in result && typeof result.note === 'string' ? result.note : undefined;
+    return { ...result, note: joinNotes(own, SAMPLE_NOTE) };
   } catch (error) {
     console.error(`${name} failed`, error);
     return { error: 'The decision ledger could not be read. Say that the check failed; do not guess.' };
@@ -53,7 +55,28 @@ export async function getCurrentDecision(payload: unknown): Promise<Reply<GetCur
 export async function getDecisionHistory(payload: unknown): Promise<Reply<GetDecisionHistoryOutput>> {
   const input = GetDecisionHistoryInput.safeParse(payload);
   if (!input.success) return { error: SUBJECT_HELP };
-  return answer('get-decision-history', () => actions.getDecisionHistory(input.data));
+  return answer('get-decision-history', async () => {
+    const history = await actions.getDecisionHistory(input.data);
+    if (!history.subject || !history.decisions.some((d) => d.status === 'proposed')) return history;
+    // The history lists every decision; only the engine knows what stands, so say it.
+    const { current } = await actions.getCurrentDecision({ subject: history.subject.canonicalName });
+    return { ...history, note: standsNote(current, history.decisions) };
+  });
+}
+
+/**
+ * A decision still in review is part of the history but never what stands: an
+ * answer that ends with it as "current" overstates it (found live on bjsa).
+ */
+export function standsNote(current: Decision[], decisions: Decision[]): string {
+  const stands = current.length
+    ? `What stands now: ${current.map((d) => `"${d.choice}"`).join(' and ')}.`
+    : 'Nothing stands now.';
+  const shown = new Set(current.map((d) => d.id));
+  const waiting = decisions.filter((d) => d.status === 'proposed' && !shown.has(d.id) && d.validTo === null);
+  return waiting.length
+    ? `${stands} Waiting for review, not current: ${waiting.map((d) => `"${d.choice}"`).join(', ')}. Lead with what stands and say the rest is waiting for review.`
+    : stands;
 }
 
 export async function checkConflicts(payload: unknown): Promise<Reply<CheckConflictsOutput>> {

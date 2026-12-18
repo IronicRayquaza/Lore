@@ -33,7 +33,7 @@ Use one tool unless the question needs more. Pass a short subject, such as "sess
 
 ## Explain how a decision changed
 
-`decisions` is oldest first. Each edge goes from the newer decision to the older one: `SUPERSEDES` replaced it, `REFINES` added detail, `REAFFIRMS` confirmed it, `CONTRADICTS` disagrees and is unresolved. Say this in plain words ("replaced", "added detail"), never with the labels. Give the date, choice and owner of each step, then end with what stands today.
+`decisions` is oldest first. Each edge goes from the newer decision to the older one: `SUPERSEDES` replaced it, `REFINES` added detail, `REAFFIRMS` confirmed it, `CONTRADICTS` disagrees and is unresolved. Say this in plain words ("replaced", "added detail"), never with the labels. Give the date, choice and owner of each step, then end with what stands today. A decision with `status` `proposed` is waiting for review, not current: say so, and take what stands today from the `note` or from `get-current-decision`, never from the newest decision.
 
 ## Fix a page
 
