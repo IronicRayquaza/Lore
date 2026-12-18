@@ -12,6 +12,10 @@ import type { Remote } from './use-remote';
 
 type Verdict = 'confirm' | 'reject';
 
+/** True for a review outcome; false for null, undefined or an empty reply. */
+const isOutcome = (reply: unknown): reply is ReviewOutcome =>
+  typeof reply === 'object' && reply !== null && 'decision' in reply && 'dropped' in reply;
+
 const Side = ({ decision, children }: { decision: Decision; children?: React.ReactNode }) => {
   const owner = ownerOf(decision);
   return (
@@ -42,7 +46,9 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
     setBusy(`${decisionId} ${verdict}`);
     setFailed(false);
     try {
-      onDone((await invoke<ReviewOutcome | null>('reviewDecision', { decisionId, verdict })) as ReviewOutcome | null);
+      const reply: unknown = await invoke<ReviewOutcome | null>('reviewDecision', { decisionId, verdict });
+      // A resolver's null can arrive as undefined or {}: only a real outcome counts.
+      onDone(isOutcome(reply) ? reply : null);
     } catch (error) {
       console.error('review failed', error);
       setFailed(true);

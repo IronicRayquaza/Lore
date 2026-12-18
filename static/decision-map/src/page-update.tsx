@@ -23,8 +23,9 @@ export const PageUpdate = ({ subject, decisionId, page, sample }: Props) => {
     setBusy(true);
     setProblem(null);
     try {
-      const found = await invoke<Update | null>(resolver, { subject, decisionId, pageAri: page.ari });
-      if (found) setUpdate(found as Update);
+      const found: unknown = await invoke<Update | null>(resolver, { subject, decisionId, pageAri: page.ari });
+      // A resolver's null can arrive as undefined or {}: only a real draft counts.
+      if (typeof found === 'object' && found !== null && 'draft' in found) setUpdate(found as Update);
       else setProblem('This page no longer needs an update.');
     } catch (error) {
       console.error(`${resolver} failed`, error);
