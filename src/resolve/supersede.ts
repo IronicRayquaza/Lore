@@ -96,28 +96,31 @@ export function buildClassifyPrompt(subject: string, incoming: Decision, existin
   return toolPrompt(SYSTEM, `Subject: ${subject}\n\n${pairs.join('\n\n')}`, TOOL, MAX_OUTPUT_TOKENS);
 }
 
-const Labels = z.object({
-  labels: z.array(
-    z.object({
-      pair: z.number().int().min(1),
-      relation: z.enum(['SUPERSEDES', 'REFINES', 'REAFFIRMS', 'CONTRADICTS', 'UNRELATED']),
-      confidence: z.number().min(0).max(1),
-    }),
-  ),
+// The envelope first, then each row on its own (Astra re-audit R07): one
+// malformed row must not throw away the valid labels next to it.
+const Envelope = z.object({ labels: z.array(z.unknown()) });
+const Label = z.object({
+  pair: z.number().int().min(1),
+  relation: z.enum(['SUPERSEDES', 'REFINES', 'REAFFIRMS', 'CONTRADICTS', 'UNRELATED']),
+  confidence: z.number().min(0).max(1),
 });
 
 /** With a budget, every call goes through the strict cap (BudgetRefusedError when refused). */
 export function createClassifier(llm: LlmChat = defaultChat, budget?: Budget): Classify {
   return async (subject, incoming, existing) => {
     const { args, tokens } = await callTool(llm, buildClassifyPrompt(subject, incoming, existing), TOOL_NAME, budget);
-    const parsed = Labels.safeParse(args);
+    const parsed = Envelope.safeParse(args);
     if (!parsed.success) return { labels: [], tokens };
-    // One label per pair we asked about (Astra R07): a pair number we didn't
-    // send is ignored, a repeat keeps its most confident copy, and a pair
-    // labelled two different ways counts as unlabelled. Reconcile retries
-    // every pair left without a label.
-    const byPair = new Map<number, (typeof parsed.data.labels)[number] | 'conflicting'>();
-    for (const l of parsed.data.labels) {
+    // One label per pair we asked about (Astra R07): a malformed row or a pair
+    // number we didn't send is ignored, a repeat keeps its most confident copy,
+    // and a pair labelled two different ways counts as unlabelled. Reconcile
+    // retries every pair left without a label.
+    const rows = parsed.data.labels.flatMap((row) => {
+      const l = Label.safeParse(row);
+      return l.success ? [l.data] : [];
+    });
+    const byPair = new Map<number, z.infer<typeof Label> | 'conflicting'>();
+    for (const l of rows) {
       if (!existing[l.pair - 1]) continue;
       const seen = byPair.get(l.pair);
       if (seen === undefined) byPair.set(l.pair, l);

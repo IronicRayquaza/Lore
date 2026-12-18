@@ -8,7 +8,9 @@
 //      decision that has unchecked pairs).
 // Every pair the model labelled is marked in the jobs table, so a pair
 // labelled UNRELATED (which writes no edge) is never paid for twice. A pair
-// the answer left out is asked again on a later run, up to MAX_PAIR_TRIES.
+// the answer left out, or that a failed call asked about, is asked again on a
+// later run, up to MAX_PAIR_TRIES; a pair given up on is marked checked with a
+// "no label after N tries" note, apart from a real UNRELATED answer.
 import type { Decision, Subject } from '../../packages/schema';
 import { BudgetRefusedError, type Budget } from '../extract/budget';
 import type { LedgerRepo } from '../ledger/repo';
@@ -138,6 +140,9 @@ export async function reconcileSubject(subjectId: string, deps: ReconcileDeps): 
     } catch (error) {
       if (error instanceof BudgetRefusedError) return { ...result, stopped: error.reason };
       result.tokens += Number((error as { tokens?: number }).tokens ?? 0);
+      // A failed call is a miss for every pair it asked about, so a classifier
+      // that keeps failing also stops costing money (Astra re-audit R07).
+      await recordMisses(repo, next.earlier.map((e) => [next.incoming, e] as [Decision, Decision]));
       return { ...result, calls: result.calls + 1, stopped: `classify failed: ${String(error)}` };
     }
     result.calls += 1;

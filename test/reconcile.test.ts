@@ -122,6 +122,22 @@ describe('reconcileSubject', () => {
     expect(await repo.jobState(pairKey(b.id, a.id), 0)).toBe('done');
   });
 
+  it('counts a classifier that throws as a miss, so it also gives up after three tries (R07 re-audit)', async () => {
+    const { repo, budget, add } = setup();
+    const s = await repo.createSubject('session storage');
+    const a = await add(s.id, 'Postgres', '2026-09-14');
+    const b = await add(s.id, 'Redis', '2026-11-20');
+    const classify = vi.fn<Classify>(async () => {
+      throw Object.assign(new Error('provider 500'), { tokens: 40 });
+    });
+    for (let run = 0; run < 5; run++) {
+      const out = await reconcileSubject(s.id, { repo, classify, budget });
+      if (run < 3) expect(out.stopped).toMatch(/classify failed/);
+    }
+    expect(classify).toHaveBeenCalledTimes(3);
+    expect(await repo.jobState(pairKey(b.id, a.id), 0)).toBe('done');
+  });
+
   it('treats pairs that already have an edge as labelled', async () => {
     const { repo, budget, add } = setup();
     const s = await repo.createSubject('payment provider');

@@ -90,6 +90,36 @@ describe('classifier', () => {
     const { labels } = await createClassifier(llm)('s', c, [a, b]);
     expect(labels).toEqual([{ existingId: a.id, relation: 'SUPERSEDES', confidence: 0.9 }]);
   });
+
+  it('keeps valid labels next to a malformed row (R07 re-audit)', async () => {
+    const { add } = await setup();
+    const a = await add('Postgres', '2026-09-14');
+    const b = await add('MySQL', '2026-10-01');
+    const c = await add('Redis', '2026-11-20');
+    const llm = vi.fn<LlmChat>().mockResolvedValue(
+      toolReply([
+        { pair: 1, relation: 'SUPERSEDES', confidence: 0.9 },
+        { pair: 0, relation: 'UNRELATED', confidence: 1 },
+        { pair: -2, relation: 'REFINES', confidence: 1 },
+        { pair: 2.5, relation: 'REFINES', confidence: 1 },
+        { pair: 2, relation: 'MAYBE', confidence: 1 },
+        { pair: 2, relation: 'REFINES', confidence: 7 },
+        { pair: 2, relation: 'REFINES' },
+        'junk',
+        null,
+      ] as never),
+    );
+    const { labels } = await createClassifier(llm)('s', c, [a, b]);
+    expect(labels).toEqual([{ existingId: a.id, relation: 'SUPERSEDES', confidence: 0.9 }]);
+  });
+
+  it('returns no labels when the answer has no labels list', async () => {
+    const { add } = await setup();
+    const a = await add('Postgres', '2026-09-14');
+    const b = await add('Redis', '2026-11-20');
+    const llm = vi.fn<LlmChat>().mockResolvedValue(toolReply('nope' as never, 50));
+    expect(await createClassifier(llm)('s', b, [a])).toEqual({ labels: [], tokens: 50 });
+  });
 });
 
 describe('applyLabels', () => {
