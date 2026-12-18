@@ -16,7 +16,7 @@ import {
   type Subject,
 } from '../../../packages/schema';
 import { MOCK_LEDGER, type MockLedger } from './fixtures';
-import { usedWords } from '../../actions/plan-reading';
+import { mentionsAny, usedWords } from '../../actions/plan-reading';
 
 export { MOCK_IDS, issueAri, pageAri } from './fixtures';
 
@@ -37,6 +37,13 @@ function mentions(text: string, phrase: string): boolean {
   return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
 }
 
+/**
+ * A sentence that says what its choice is for ("Use Redis for caching") is
+ * about that purpose. Same pattern as OWN_PURPOSE in src/actions/index.ts.
+ */
+const OWN_PURPOSE =
+  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
+
 /** Validates an output against the contract; the parse also returns a copy. */
 function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
   return ACTION_SCHEMAS[name].output.parse(value) as Outputs[K];
@@ -50,7 +57,29 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
   // ---- Lookups ----
 
   const onSubject = (id: string) => ledger.decisions.filter((d) => d.subjectId === id);
-  const currentOn = (id: string) => onSubject(id).filter(isCurrent).sort(newestFirst);
+  const openOn = (id: string) => onSubject(id).filter(isCurrent);
+  /**
+   * What stands on a subject, by the real layer's rule (standing in
+   * src/actions, Astra R03): confirmed decisions, plus a proposal only as one
+   * side of an open contradiction, and never one waiting to replace a
+   * confirmed decision. A lone proposal stays in the review queue.
+   */
+  function currentOn(id: string): Decision[] {
+    const open = openOn(id);
+    const ids = new Set(open.map((d) => d.id));
+    const confirmed = new Set(open.filter((d) => d.status === 'confirmed').map((d) => d.id));
+    const waiting = new Set(
+      ledger.edges.filter((e) => e.type === 'SUPERSEDES' && confirmed.has(e.toId)).map((e) => e.fromId),
+    );
+    const disputed = new Set(
+      ledger.edges
+        .filter((e) => e.type === 'CONTRADICTS' && e.fromId !== e.toId && ids.has(e.fromId) && ids.has(e.toId))
+        .flatMap((e) => [e.fromId, e.toId]),
+    );
+    return open
+      .filter((d) => d.status !== 'proposed' || (disputed.has(d.id) && !waiting.has(d.id)))
+      .sort(newestFirst);
+  }
 
   function getDecision(id: string): Decision {
     const found = ledger.decisions.find((d) => d.id === id);
@@ -104,6 +133,27 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
   // Redis" don't follow Redis.
   const follows = (sentence: string, d: Decision) =>
     usedWords(sentence.toLowerCase(), ledger.keywords[d.id] ?? [], (w) => [w]).length > 0;
+  const picksAny = (sentence: string, subjectId: string) =>
+    onSubject(subjectId).some((d) => mentionsAny(sentence.toLowerCase(), ledger.keywords[d.id] ?? [], (w) => [w]));
+
+  /**
+   * The sentences that speak about a subject, chosen as the real plan check
+   * does (re-audit R04): those naming it, plus a neighbour that picks a choice
+   * without naming it ("Sign-in needs sessions. We will use Redis."), unless
+   * that neighbour says what its choice is for ("Use Redis for caching.") or
+   * the naming sentence already picks one. A plan found only through a hint
+   * is read whole.
+   */
+  function sentencesAbout(sentences: string[], subject: Subject): string[] {
+    const about = sentences.map((s) => subject.aliases.some((a) => mentions(s.toLowerCase(), a)));
+    if (!about.some(Boolean)) return sentences;
+    return sentences.filter(
+      (s, i) =>
+        about[i] ||
+        (!OWN_PURPOSE.test(s) &&
+          [i - 1, i + 1].some((j) => about[j] === true && !picksAny(sentences[j]!, subject.id))),
+    );
+  }
 
   // ---- Actions ----
 
@@ -135,13 +185,14 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
 
       const findings = matched.map((subject) => {
         const current = currentOn(subject.id);
-        const followed = (d: Decision) => sentences.some((s) => follows(s, d));
+        const own = sentencesAbout(sentences, subject);
+        const followed = (d: Decision) => own.some((s) => follows(s, d));
         const match = current.find((d) => d.status === 'confirmed' && followed(d));
         const stale = current.some(followed)
           ? undefined
           : onSubject(subject.id).find((d) => d.validTo !== null && followed(d));
         const excerpt =
-          (stale && sentences.find((s) => follows(s, stale))) ??
+          (stale && own.find((s) => follows(s, stale))) ??
           sentences.find((s) => subject.aliases.some((a) => mentions(s.toLowerCase(), a))) ??
           plan;
         const base = {

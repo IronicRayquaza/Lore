@@ -88,6 +88,68 @@ describe('mock actions', () => {
     expect(findings.map((f) => f.verdict)).not.toContain('agrees');
   });
 
+  // The same matrix as the real layer's test in test/actions.test.ts, so sample
+  // mode and the website never approve a plan the engine wouldn't (re-audit R04).
+  it('gives the same plan verdicts as the real layer', async () => {
+    const actions = createMockActions();
+    const verdicts = async (plan: string, subjects?: string[]) =>
+      (await actions.checkConflicts({ plan, subjects })).findings.map((f) => f.verdict);
+    const matrix: [string, string[]][] = [
+      ['Use Postgres for session storage.', ['conflicts']],
+      ['Use Redis for session storage.', ['agrees']],
+      ['Move session storage from Redis back to Postgres.', ['conflicts']],
+      ['Move user sessions from Postgres to Redis.', ['agrees']],
+      ['Replace Redis with Postgres for the session store.', ['conflicts']],
+      ['Replace Postgres with Redis for the session store.', ['agrees']],
+      ['Keep the session store in Postgres instead of Redis.', ['conflicts']],
+      ['Keep the session store in Redis, not Postgres.', ['agrees']],
+      ['Use DynamoDB for session storage.', []],
+      ['Do not use Postgres for session storage.', []],
+      ['Compare Redis and Postgres for session storage.', []],
+      ['Should the session store move to Postgres?', []],
+      ['Use Redis for caching. Keep sessions in Postgres.', ['conflicts']],
+      ['Add a footer to the settings page.', []],
+      ['Do not switch session storage to Redis.', []],
+      ["Don't move our session storage over to Redis.", []],
+      ['We will never migrate sessions into Postgres.', []],
+      ['Use Redis or DynamoDB for session storage.', []],
+      ['Use either Redis or Postgres for the session store.', []],
+      ['Use DynamoDB, Redis or Postgres for session storage.', []],
+      ['Use Redis for caching. Use DynamoDB for session storage.', []],
+      ['Session storage needs a decision. Use Redis for caching.', []],
+      ['Sign-in needs sessions. We will use Redis.', ['agrees']],
+      ['Sign-in needs sessions. We will use Redis for it.', ['agrees']],
+      ['Stop using Postgres and move session storage to Redis.', ['agrees']],
+      ['Use Redis for session storage or caching.', ['agrees']],
+    ];
+    const wrong: string[] = [];
+    for (const [plan, expected] of matrix) {
+      const got = (await verdicts(plan)).filter((v) => v !== 'no-current-decision');
+      if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${plan} -> ${JSON.stringify(got)}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(await verdicts('Move session storage from Redis back to Postgres.', ['session storage'])).toEqual(['conflicts']);
+    expect(await verdicts('Use DynamoDB for session storage.', ['session storage'])).toEqual([]);
+    const out = await actions.checkConflicts({ plan: 'Use Redis for caching. Keep sessions in Postgres.' });
+    expect(out.findings[0]?.planExcerpt).toBe('Keep sessions in Postgres.');
+  });
+
+  // Astra R03: a proposal on its own waits for review and is never the answer.
+  it('never gives a lone proposal as the current decision', async () => {
+    const actions = createMockActions();
+    const { subject, current } = await actions.getCurrentDecision({ subject: 'log retention' });
+    expect(subject?.id).toBe('sub-logs');
+    expect(current).toEqual([]);
+    const { items } = await actions.listReviewQueue({});
+    expect(items.map((i) => i.decision.id)).toContain(ID.logs30Days);
+    const listed = (await actions.listSubjects({})).subjects.find((s) => s.subject.id === 'sub-logs');
+    expect(listed?.current).toEqual([]);
+    // A proposal on one side of a dispute still shows, so both sides are seen.
+    const rate = await actions.getCurrentDecision({ subject: 'rate limit' });
+    expect(rate.current.map((d) => d.id)).toContain(ID.rateLimit600);
+    expect(rate.contested).toBe(true);
+  });
+
   it('reads "back to Postgres" as following the replaced choice', async () => {
     const { findings } = await createMockActions().checkConflicts({ plan: 'Move sessions from Redis back to Postgres.' });
     expect(findings.map((f) => f.verdict)).toEqual(['conflicts']);
