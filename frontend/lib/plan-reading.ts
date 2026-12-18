@@ -1,0 +1,101 @@
+// Copied from src/actions/plan-reading.ts on main (the real plan check), so the
+// playground reads a plan the same way Lore does (Astra re-audit R04). Keep the
+// two in step: copy the file again when the real one changes.
+
+// How a plan uses a choice it mentions (R04 of the Astra 6.3 audit). Free and
+// deterministic: checkConflicts only says a plan agrees with a decision when
+// the plan clearly uses that choice, so a reversal ("back to Postgres"), a
+// negation ("do not use Postgres") or a comparison never reads as approval.
+
+/** What a plan does with a choice it mentions. */
+export type Use = 'uses' | 'leaves' | 'unsure';
+
+/** Sentences that weigh options or ask, rather than decide. */
+const UNDECIDED =
+  /\?\s*$|\b(?:compare|compares|comparing|comparison|versus|vs\.?|evaluate|evaluating|consider|considering|whether|benchmark|benchmarking|investigate|investigating|explore|exploring|might|maybe|perhaps|options|trade-?offs?|pros and cons)\b/i;
+/** Words just before a choice that put it in the past. */
+const HISTORY = /\b(?:used to|previously|formerly|originally|legacy|in the past)\b/i;
+/** Words just before a choice that move away from it. */
+const LEAVING =
+  /(?:\b(?:not|never|no longer|without|avoid|avoiding|instead of|rather than|away from|off|drop|dropping|stop|stopping|remove|removing|retire|retiring|replace|replacing|deprecate|deprecating|phase out|phasing out|ditch|ditching)\b|n['’]t\b)/i;
+/** Words just after a choice that move away from it: "Postgres is being replaced". */
+const LEFT_AFTER =
+  /^\W*(?:(?:is|are|was|will|be|gets|being|has|been|got)\s+)*(?:replaced|deprecated|retired|removed|dropped|phased out|going away|goes away)\b/i;
+/** Words that introduce the target: "replace X with Y", "move X to Y", "replaced by Y". */
+const TARGET = /\b(?:with|to|into|onto|by)\b/gi;
+/** Where a clause starts or ends, so "Redis, not Postgres" reads as two. */
+const CLAUSE = /[,;:()]|\s+(?:but|whereas)\s+|\s[-–—]\s/g;
+/** How far back from a choice to look for words like "not" or "used to". */
+const LOOKBACK_WORDS = 6;
+/**
+ * Plain negation. Unlike "replace" or "stop", it governs the whole move, so
+ * it still applies across "to": "do not switch sessions to Redis".
+ */
+const NEGATION = /\b(?:not|never|no longer|without)\b|n['’]t\b/i;
+/** A choice offered as one of several: "Redis or DynamoDB", "either Redis or". */
+const ALTERNATIVE_BEFORE = /\b(?:or|nor|either|and\/or)\s*$/i;
+/** "Redis or DynamoDB", "DynamoDB, Redis or Postgres"; "Redis, not Postgres or X" is a choice. */
+const ALTERNATIVE_AFTER = /^\s*(?:,(?!\s*(?:not|never)\b)\s*[^,.;:!?]{1,40}?)*,?\s*(?:or|nor|and\/or)\b/i;
+
+function clauseAround(sentence: string, start: number, end: number): { before: string; after: string } {
+  let from = 0;
+  let to = sentence.length;
+  for (const m of sentence.matchAll(CLAUSE)) {
+    const at = m.index ?? 0;
+    if (at + m[0].length <= start) from = at + m[0].length;
+    else if (at >= end && to === sentence.length) to = at;
+  }
+  return { before: sentence.slice(from, start), after: sentence.slice(end, to) };
+}
+
+function insideQuotes(sentence: string, start: number): boolean {
+  const before = sentence.slice(0, start);
+  const straight = (before.match(/"/g) ?? []).length;
+  return straight % 2 === 1 || before.lastIndexOf('“') > before.lastIndexOf('”');
+}
+
+/** How the sentence uses the choice word found at [start, end). */
+export function readUse(sentence: string, start: number, end: number): Use {
+  if (UNDECIDED.test(sentence) || insideQuotes(sentence, start)) return 'unsure';
+  // One of several alternatives picks nothing (re-audit R04).
+  if (ALTERNATIVE_BEFORE.test(sentence.slice(0, start)) || ALTERNATIVE_AFTER.test(sentence.slice(end))) return 'unsure';
+  const { before, after } = clauseAround(sentence, start, end);
+  const near = before.trim().split(/\s+/).slice(-LOOKBACK_WORDS).join(' ');
+  if (HISTORY.test(near)) return 'unsure';
+  // Only the words after the last "with", "to" or "by" speak about this choice:
+  // in "replace Redis with Postgres", "replace" is about Redis.
+  const targets = [...near.matchAll(TARGET)];
+  const own = targets.length ? near.slice((targets.at(-1)!.index ?? 0) + targets.at(-1)![0].length) : near;
+  if (LEAVING.test(own)) return 'leaves';
+  // A negation of the move itself still reaches its target: "do not switch
+  // session storage to Redis". An "and" starts a new move: "do not use
+  // Postgres and move to Redis".
+  const clauseTargets = [...before.matchAll(TARGET)];
+  if (clauseTargets.length) {
+    const move = before.slice(0, clauseTargets.at(-1)!.index ?? 0).split(/\s+and\s+/i).at(-1)!;
+    if (NEGATION.test(move)) return 'leaves';
+  }
+  // "from Redis back to Postgres", "from Postgres to Redis": the start of a move.
+  if (/\bfrom(?:\s+the)?\s*$/i.test(own) && /\b(?:to|into|onto)\b/i.test(after)) return 'leaves';
+  if (LEFT_AFTER.test(after)) return 'leaves';
+  return 'uses';
+}
+
+/** Where a word appears, whole-word, case ignored. */
+export function findWord(text: string, word: string): { start: number; end: number }[] {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'gi');
+  return [...text.matchAll(re)].map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+}
+
+/** The words of a choice the plan uses, given the spellings to look for. */
+export function usedWords(sentence: string, words: string[], spellings: (w: string) => string[]): string[] {
+  return words.filter((w) =>
+    spellings(w).some((form) => findWord(sentence, form).some(({ start, end }) => readUse(sentence, start, end) === 'uses')),
+  );
+}
+
+/** True when the sentence mentions any of the words, however it uses them. */
+export function mentionsAny(sentence: string, words: string[], spellings: (w: string) => string[]): boolean {
+  return words.some((w) => spellings(w).some((form) => findWord(sentence, form).length > 0));
+}

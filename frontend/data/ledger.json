@@ -1,0 +1,616 @@
+[
+  {
+    "id": "session-postgres",
+    "subject": "session storage",
+    "choice": "Postgres",
+    "quote": "We will store user sessions in our main Postgres database, in a table called sessions.",
+    "owner": "Asha Rao",
+    "date": "2026-09-14",
+    "source": {
+      "kind": "page",
+      "title": "ADR-001: Where we store user sessions"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "postgres"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-1",
+        "title": "Add an index to the session table"
+      },
+      {
+        "key": "LUMEN-2",
+        "title": "Nightly job to clear expired sessions"
+      }
+    ]
+  },
+  {
+    "id": "rpc-rest",
+    "subject": "calls between services",
+    "choice": "REST with JSON",
+    "quote": "We agreed that our services will call each other over REST with JSON.",
+    "owner": "Asha Rao",
+    "date": "2026-09-16",
+    "source": {
+      "kind": "page",
+      "title": "Architecture meeting notes, 16 September"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "rest"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-4",
+        "title": "REST client for the pricing service"
+      }
+    ]
+  },
+  {
+    "id": "payments-stripe",
+    "subject": "payment provider",
+    "choice": "Stripe",
+    "quote": "Decision: we use Stripe as our payment provider.",
+    "owner": "Dana Weiss",
+    "date": "2026-09-18",
+    "source": {
+      "kind": "page",
+      "title": "Payments kickoff notes"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "stripe"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-6",
+        "title": "Set up card payments"
+      },
+      {
+        "key": "LUMEN-7",
+        "title": "Handle Stripe webhooks for refunds"
+      }
+    ]
+  },
+  {
+    "id": "frontend-react",
+    "subject": "frontend framework",
+    "choice": "React",
+    "quote": "We will build both with React.",
+    "owner": "Tom Okafor",
+    "date": "2026-09-21",
+    "source": {
+      "kind": "page",
+      "title": "ADR-002: Frontend framework"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "react"
+    ],
+    "links": []
+  },
+  {
+    "id": "search-postgres",
+    "subject": "product search",
+    "choice": "Postgres full-text search",
+    "quote": "We will use the full-text search built into Postgres for product search.",
+    "owner": "Chen Li",
+    "date": "2026-09-23",
+    "source": {
+      "kind": "page",
+      "title": "Product search plan"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "postgres"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-10",
+        "title": "Add synonyms to the Postgres search config"
+      }
+    ]
+  },
+  {
+    "id": "release-weekly",
+    "subject": "release schedule",
+    "choice": "Weekly, every Thursday",
+    "quote": "We release once a week, every Thursday at 10:00.",
+    "owner": "Tom Okafor",
+    "date": "2026-09-28",
+    "source": {
+      "kind": "page",
+      "title": "How we release"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "week",
+      "thursday"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-11",
+        "title": "Releases are too big to debug"
+      }
+    ]
+  },
+  {
+    "id": "ci-github",
+    "subject": "build system",
+    "choice": "GitHub Actions",
+    "quote": "We're moving all builds to GitHub Actions and switching the old build server off at the end of October.",
+    "owner": "Tom Okafor",
+    "date": "2026-09-30",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-19: Build server keeps failing"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "github"
+    ],
+    "links": []
+  },
+  {
+    "id": "images-disk",
+    "subject": "product photo storage",
+    "choice": "App server disk",
+    "quote": "For the first version we save product photos on the disk of the app servers.",
+    "owner": "Chen Li",
+    "date": "2026-10-02",
+    "source": {
+      "kind": "page",
+      "title": "Product photos: first version"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "disk",
+      "app server"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-12",
+        "title": "Sellers can upload product photos"
+      },
+      {
+        "key": "LUMEN-13",
+        "title": "App servers are running out of disk"
+      }
+    ]
+  },
+  {
+    "id": "logs-json",
+    "subject": "log format",
+    "choice": "JSON, one object per line",
+    "quote": "Agreed with the team: every service writes its logs as JSON, one object per line.",
+    "owner": "Ben Ortiz",
+    "date": "2026-10-06",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-16: Logs are hard to search"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "json"
+    ],
+    "links": []
+  },
+  {
+    "id": "money-cents",
+    "subject": "storing money amounts",
+    "choice": "Whole number of cents",
+    "quote": "From now on we store every amount of money as a whole number of cents.",
+    "owner": "Dana Weiss",
+    "date": "2026-10-08",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-17: Order totals are off by one cent"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "cent"
+    ],
+    "links": []
+  },
+  {
+    "id": "rate-100",
+    "subject": "public API rate limit",
+    "choice": "100 requests per minute per customer",
+    "quote": "Each customer can make 100 requests per minute.",
+    "owner": "Ben Ortiz",
+    "date": "2026-10-12",
+    "source": {
+      "kind": "page",
+      "title": "Public API limits"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "100"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-14",
+        "title": "Partners hit the API limit every day"
+      }
+    ]
+  },
+  {
+    "id": "errors-sentry",
+    "subject": "error tracking",
+    "choice": "Sentry",
+    "quote": "We've picked Sentry for error tracking, in the shop and in the seller dashboard.",
+    "owner": "Tom Okafor",
+    "date": "2026-10-15",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-18: Nobody notices frontend errors"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "sentry"
+    ],
+    "links": []
+  },
+  {
+    "id": "orders-7-years",
+    "subject": "how long we keep orders",
+    "choice": "7 years",
+    "quote": "We keep orders for 7 years, because our accountants need them for tax checks.",
+    "owner": "Asha Rao",
+    "date": "2026-10-21",
+    "source": {
+      "kind": "page",
+      "title": "How long we keep customer data"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "7",
+      "seven"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-15",
+        "title": "Old orders slow down the order list"
+      }
+    ]
+  },
+  {
+    "id": "flags-tool",
+    "subject": "feature flags",
+    "choice": "LaunchDarkly",
+    "quote": "Decision after the trial: we use LaunchDarkly for feature flags and won't build our own.",
+    "owner": "Chen Li",
+    "date": "2026-10-26",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-20: Turn features on for some customers first"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "launchdarkly"
+    ],
+    "links": []
+  },
+  {
+    "id": "rpc-grpc",
+    "subject": "calls between services",
+    "choice": "gRPC",
+    "quote": "Services now call each other with gRPC instead of REST.",
+    "owner": "Chen Li",
+    "date": "2026-11-02",
+    "source": {
+      "kind": "page",
+      "title": "ADR-003: gRPC for internal calls"
+    },
+    "relation": "supersedes",
+    "target": "rpc-rest",
+    "keywords": [
+      "grpc"
+    ],
+    "links": [
+      {
+        "key": "LUMEN-4",
+        "title": "REST client for the pricing service"
+      }
+    ]
+  },
+  {
+    "id": "login-second-step",
+    "subject": "seller account login",
+    "choice": "Required second login step",
+    "quote": "We will require a second login step for every seller account, starting 1 December.",
+    "owner": "Asha Rao",
+    "date": "2026-11-04",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-21: Seller accounts were taken over"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "second",
+      "two",
+      "2",
+      "mfa",
+      "multi"
+    ],
+    "links": []
+  },
+  {
+    "id": "logs-json-again",
+    "subject": "log format",
+    "choice": "JSON, one object per line",
+    "quote": "No, we're sticking with JSON logs for every service, same as we agreed in October.",
+    "owner": "Chen Li",
+    "date": "2026-11-06",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-16: Logs are hard to search"
+    },
+    "relation": "reaffirms",
+    "target": "logs-json",
+    "keywords": [
+      "json"
+    ],
+    "links": []
+  },
+  {
+    "id": "payments-adyen",
+    "subject": "payment provider",
+    "choice": "Adyen",
+    "quote": "We're switching card payments from Stripe to Adyen.",
+    "owner": "Dana Weiss",
+    "date": "2026-11-09",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-8: Review payment fees"
+    },
+    "relation": "supersedes",
+    "target": "payments-stripe",
+    "keywords": [
+      "adyen"
+    ],
+    "links": []
+  },
+  {
+    "id": "search-opensearch",
+    "subject": "product search",
+    "choice": "OpenSearch",
+    "quote": "The search in Postgres can't handle typos well, so catalog search moves to OpenSearch.",
+    "owner": "Chen Li",
+    "date": "2026-11-12",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-9: Search misses products with typos"
+    },
+    "relation": "supersedes",
+    "target": "search-postgres",
+    "keywords": [
+      "opensearch"
+    ],
+    "links": []
+  },
+  {
+    "id": "images-object-storage",
+    "subject": "product photo storage",
+    "choice": "Amazon S3",
+    "quote": "New and existing seller images go to Amazon S3, and we stop saving them on the app servers.",
+    "owner": "Ben Ortiz",
+    "date": "2026-11-16",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-13: App servers are running out of disk"
+    },
+    "relation": "supersedes",
+    "target": "images-disk",
+    "keywords": [
+      "s3"
+    ],
+    "links": []
+  },
+  {
+    "id": "session-redis",
+    "subject": "session storage",
+    "choice": "Redis",
+    "quote": "We're moving the session store to Redis from next sprint.",
+    "owner": "Ben Ortiz",
+    "date": "2026-11-20",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-3: Checkout is slow at peak traffic"
+    },
+    "relation": "supersedes",
+    "target": "session-postgres",
+    "keywords": [
+      "redis"
+    ],
+    "links": []
+  },
+  {
+    "id": "release-on-merge",
+    "subject": "release schedule",
+    "choice": "After every merge",
+    "quote": "Every change goes live as soon as it is merged and the tests pass.",
+    "owner": "Tom Okafor",
+    "date": "2026-11-23",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-11: Releases are too big to debug"
+    },
+    "relation": "supersedes",
+    "target": "release-weekly",
+    "keywords": [
+      "merge",
+      "continuous"
+    ],
+    "links": []
+  },
+  {
+    "id": "rpc-deadline",
+    "subject": "calls between services",
+    "choice": "2 second time limit on every gRPC call",
+    "quote": "Every gRPC call between our services must now set a time limit, 2 seconds unless there's a good reason.",
+    "owner": "Chen Li",
+    "date": "2026-11-27",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-5: Follow-up: checkout outage on 24 November"
+    },
+    "relation": "refines",
+    "target": "rpc-grpc",
+    "keywords": [
+      "2",
+      "two"
+    ],
+    "links": []
+  },
+  {
+    "id": "money-cents-again",
+    "subject": "storing money amounts",
+    "choice": "Whole number of cents",
+    "quote": "Refund amounts follow the rule we already have: all money is stored as a whole number of cents.",
+    "owner": "Dana Weiss",
+    "date": "2026-11-30",
+    "source": {
+      "kind": "page",
+      "title": "Refunds: how amounts work"
+    },
+    "relation": "reaffirms",
+    "target": "money-cents",
+    "keywords": [
+      "cent"
+    ],
+    "links": []
+  },
+  {
+    "id": "session-expiry",
+    "subject": "session storage",
+    "choice": "Sessions expire after 30 minutes without activity",
+    "quote": "Redis removes each session by itself after 30 minutes without activity.",
+    "owner": "Ben Ortiz",
+    "date": "2026-12-01",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-2: Nightly job to clear expired sessions"
+    },
+    "relation": "refines",
+    "target": "session-redis",
+    "keywords": [
+      "30",
+      "thirty"
+    ],
+    "links": []
+  },
+  {
+    "id": "rate-600",
+    "subject": "public API rate limit",
+    "choice": "600 requests per minute per customer",
+    "quote": "I told both partners that the API limit is 600 requests a minute for every customer.",
+    "owner": "Dana Weiss",
+    "date": "2026-12-03",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-14: Partners hit the API limit every day"
+    },
+    "relation": "contradicts",
+    "target": "rate-100",
+    "keywords": [
+      "600"
+    ],
+    "links": []
+  },
+  {
+    "id": "orders-2-years",
+    "subject": "how long we keep orders",
+    "choice": "2 years",
+    "quote": "To keep the order list fast, we only keep orders for 2 years and delete anything older.",
+    "owner": "Tom Okafor",
+    "date": "2026-12-04",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-15: Old orders slow down the order list"
+    },
+    "relation": "contradicts",
+    "target": "orders-7-years",
+    "keywords": [
+      "2",
+      "two"
+    ],
+    "links": []
+  },
+  {
+    "id": "release-holiday",
+    "subject": "release schedule",
+    "choice": "No releases from 18 December to 2 January",
+    "quote": "We still release after every merge, with one exception: nothing goes live between 18 December and 2 January.",
+    "owner": "Tom Okafor",
+    "date": "2026-12-07",
+    "source": {
+      "kind": "page",
+      "title": "Holiday plan 2026"
+    },
+    "relation": "refines",
+    "target": "release-on-merge",
+    "keywords": [
+      "18",
+      "freeze",
+      "no release",
+      "nothing",
+      "holiday"
+    ],
+    "links": []
+  },
+  {
+    "id": "payments-adyen-again",
+    "subject": "payment provider",
+    "choice": "Adyen",
+    "quote": "We said no, Adyen is still our payment provider and the move goes ahead as planned.",
+    "owner": "Dana Weiss",
+    "date": "2026-12-08",
+    "source": {
+      "kind": "comment",
+      "title": "LUMEN-6: Set up card payments"
+    },
+    "relation": "reaffirms",
+    "target": "payments-adyen",
+    "keywords": [
+      "adyen"
+    ],
+    "links": []
+  },
+  {
+    "id": "browsers",
+    "subject": "supported browsers",
+    "choice": "Last two versions of Chrome, Safari, Firefox and Edge",
+    "quote": "We support the last two versions of Chrome, Safari, Firefox and Edge.",
+    "owner": "Tom Okafor",
+    "date": "2026-12-10",
+    "source": {
+      "kind": "page",
+      "title": "Which browsers we support"
+    },
+    "relation": "new",
+    "target": null,
+    "keywords": [
+      "chrome",
+      "last two",
+      "two"
+    ],
+    "links": []
+  }
+]
