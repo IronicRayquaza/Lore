@@ -38,3 +38,26 @@ export const Failed = ({ what, retry }: { what: string; retry: () => void }) => 
     <Button onClick={retry}>Try again</Button>
   </SectionMessage>
 );
+
+/**
+ * Catches a render error in one view, so the Map never goes blank: it says
+ * so and offers a reload, which fetches everything again.
+ */
+export class Recover extends React.Component<{ what: string; children: React.ReactNode }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.error(`${this.props.what} failed to show`, error);
+  }
+  render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <SectionMessage appearance="error" title={`Couldn't show ${this.props.what}`}>
+        <p>Something changed while this tab was open. Reload to see the latest.</p>
+        <Button onClick={() => window.location.reload()}>Reload</Button>
+      </SectionMessage>
+    );
+  }
+}

@@ -5,7 +5,7 @@ import Button from '@atlaskit/button/new';
 import SectionMessage from '@atlaskit/section-message';
 import type { Decision } from '../../../packages/schema';
 import { longDate, ownerOf, sentence } from '../../../src/ui/format';
-import type { ReviewEntry, ReviewOutcome, ReviewQueue } from '../../../src/ui/map-types';
+import type { ReviewEntry, ReviewOutcome, ReviewQueue, SubjectTimeline } from '../../../src/ui/map-types';
 import { PageUpdate } from './page-update';
 import { Failed, Loading, SourceLink, State } from './parts';
 import type { Remote } from './use-remote';
@@ -138,12 +138,27 @@ interface Props {
 export const Review = ({ queue, sample, onReviewed }: Props) => {
   const [outcomes, setOutcomes] = useState<ReviewOutcome[]>([]);
   const [answered, setAnswered] = useState<string[]>([]);
-  const [gone, setGone] = useState(false);
+  /** A review someone else settled first, and what stands now (null until known). */
+  const [gone, setGone] = useState<{ subject: string; now: string[] | null } | null>(null);
 
   const done = (entry: ReviewEntry, outcome: ReviewOutcome | null) => {
     setAnswered((ids) => [...ids, entry.decision.id]);
-    setGone(outcome === null);
-    if (outcome) setOutcomes((all) => [outcome, ...all]);
+    if (outcome) {
+      setGone(null);
+      setOutcomes((all) => [outcome, ...all]);
+    } else {
+      // This tab was out of date (re-audit R02): say what the other review decided.
+      const subject = entry.subject;
+      setGone({ subject, now: null });
+      invoke<SubjectTimeline | null>('getSubjectTimeline', { subject }).then(
+        (reply) => {
+          const timeline = reply as SubjectTimeline | null;
+          const now = (timeline?.items ?? []).filter((i) => i.state === 'current').map((i) => sentence(i.decision.choice));
+          setGone((g) => (g?.subject === subject ? { subject, now } : g));
+        },
+        (error: unknown) => console.error('getSubjectTimeline failed', error),
+      );
+    }
     onReviewed();
   };
 
@@ -154,8 +169,19 @@ export const Review = ({ queue, sample, onReviewed }: Props) => {
       <p className="quiet">Decisions that need a person, oldest first</p>
       <div className="outcomes" role="status">
         {gone && (
-          <SectionMessage title="Already reviewed">
-            <p>Someone else settled that decision, so your answer wasn&apos;t saved.</p>
+          <SectionMessage title={`Already reviewed: ${sentence(gone.subject)}`}>
+            <p>Someone else settled this first, so your answer wasn&apos;t saved.</p>
+            {gone.now && (
+              <p>
+                {gone.now.length === 0 ? (
+                  'Nothing stands on it now.'
+                ) : (
+                  <>
+                    What stands now: <strong>{gone.now.join(', ')}</strong>.
+                  </>
+                )}
+              </p>
+            )}
           </SectionMessage>
         )}
         {outcomes.map((o) => (

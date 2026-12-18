@@ -7,7 +7,7 @@ import { sentence } from '../../../src/ui/format';
 import type { DemoStatus, MapSubject, MapSubjects, ReviewQueue, SubjectTimeline } from '../../../src/ui/map-types';
 import { AtRiskPanel } from './at-risk';
 import { NoDecisions } from './demo';
-import { Failed, Loading } from './parts';
+import { Failed, Loading, Recover } from './parts';
 import { Review } from './review';
 import { SubjectList } from './subject-list';
 import { Timeline } from './timeline';
@@ -100,9 +100,13 @@ export const App = () => {
           }}
         />
         {reviewing ? (
-          <Review queue={queue} sample={sample} onReviewed={onReviewed} />
+          <Recover key="review" what="the review queue">
+            <Review queue={queue} sample={sample} onReviewed={onReviewed} />
+          </Recover>
         ) : subject ? (
-          <Subject key={subject.id} subject={subject} sample={sample} onReview={openReview} />
+          <Recover key={subject.id} what="this subject">
+            <Subject subject={subject} sample={sample} onReview={openReview} />
+          </Recover>
         ) : (
           <Loading label="Loading decisions" />
         )}
