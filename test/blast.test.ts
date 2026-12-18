@@ -76,7 +76,33 @@ describe('blast radius', () => {
     const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: '', log: () => {} });
     expect(items.some((i) => i.kind === 'jira-issue')).toBe(false);
     expect(graph.mock.calls.some(([q]) => q.includes('customQuery'))).toBe(false);
-    expect(incomplete).toBe(false); // a skipped lookup isn't a failed one
+    // Linked work wasn't looked at, so the result can't pass for complete
+    // (re-audit R09: the Map said "No linked work found"); but nothing failed.
+    expect(incomplete).toBe(true);
+  });
+
+  it('marks a lookup that came back full as possibly cut, apart from a failure (R09 re-audit)', async () => {
+    const node = (i: number) => ({
+      node: { columns: [{ key: 'item', value: { __typename: 'CypherQueryResultNode', id: `n${i}`, data: { __typename: 'JiraWorkItem', id: `ari:cloud:jira:c1:issue/${7000 + i}`, key: `L-${i}`, summary: 's', webUrl: `https://x/browse/L-${i}` } } }] },
+    });
+    const full = { customQuery: { edges: Array.from({ length: 25 }, (_, i) => node(i)) } };
+    const cut = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: full }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(cut).toMatchObject({ incomplete: true, failed: false });
+    expect(cut.limits).toContain('there may be more than 25 linked Jira work items');
+
+    const user = (i: number) => ({ node: { __typename: 'AtlassianUser', id: `ari:cloud:identity::user/o${i}`, name: `Owner ${i}` } });
+    const crowd = { owners: { edges: Array.from({ length: 10 }, (_, i) => user(i)) }, contributors: { edges: [] } };
+    const people = await blastRadius(decision([pageSource]), { graph: fakeGraph({ people: crowd }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(people.incomplete).toBe(true);
+    expect(people.limits).toEqual(['there may be more page owners or contributors than listed', 'teams are checked for the first 3 page owners only']);
+
+    const team = (i: number) => ({ node: { __typename: 'AtlassianTeam', id: `ari:cloud:identity::team/t${i}`, displayName: `T${i}`, profileUrl: null } });
+    const busy = { atlassianUserInTeams: { edges: Array.from({ length: 5 }, (_, i) => team(i)) } };
+    const teams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(teams.limits).toEqual(['a page owner may be in more teams than listed']);
+
+    const fine = await blastRadius(decision([pageSource]), { graph: fakeGraph(), pageWorkItemsKey: 'k', log: () => {} });
+    expect(fine).toMatchObject({ incomplete: false, failed: false });
   });
 
   it('says what it could not check: linked issues without a query key, items past the cap (R09)', async () => {
@@ -96,6 +122,7 @@ describe('blast radius', () => {
     const capped = await blastRadius(decision(many), { graph: fakeGraph(), pageWorkItemsKey: 'k', log: () => {} });
     expect(capped.items).toHaveLength(25);
     expect(capped.limits).toEqual(['only the first 25 linked items are listed']);
+    expect(capped.incomplete).toBe(true);
   });
 
   it('keeps the rest when one lookup fails', async () => {

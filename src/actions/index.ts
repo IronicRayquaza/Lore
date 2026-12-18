@@ -427,8 +427,11 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
         // A lookup that throws counts as incomplete: missing linked work must
         // never read as "nothing at risk" (Astra R09).
         const reach: BlastResult | null = stale
-          ? await blast(stale).catch(() => ({ items: [], incomplete: true }))
+          ? await blast(stale).catch(() => ({ items: [], incomplete: true, failed: true }))
           : null;
+        // A lookup that failed (an outage) is said apart from one not made or
+        // cut by design (re-audit R09). A result that says neither is a failure.
+        const failed = reach ? (reach.failed ?? (reach.incomplete && !reach.limits?.length)) : false;
         const base = {
           subject,
           planExcerpt: excerpt.trim().slice(0, 500),
@@ -437,7 +440,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           atRisk: reach?.items ?? [],
         };
         const coverage = [
-          ...(reach?.incomplete
+          ...(reach && failed
             ? [
                 reach.cachedAt
                   ? `Lore couldn't check all linked work just now, so the work at risk is from the last good check (${utc(reach.cachedAt)}) and may be out of date or missing items.`

@@ -485,7 +485,7 @@ describe('real action layer', () => {
     const { repo } = await ledger();
     const item = { ari: ISSUE, kind: 'jira-issue' as const, title: 'L-1', url: null, relation: 'linked issue', hops: 1 as const };
     const plan = "We'll keep the session store in Postgres for now.";
-    const explain = async (blast: () => Promise<{ items: (typeof item)[]; incomplete: boolean; limits?: string[] }>) =>
+    const explain = async (blast: () => Promise<{ items: (typeof item)[]; incomplete: boolean; failed?: boolean; limits?: string[] }>) =>
       (await createLedgerActions(repo, { canView: allowAll, blast }).checkConflicts({ plan })).findings[0]!.explanation;
 
     expect(await explain(async () => ({ items: [item], incomplete: false }))).not.toMatch(/linked work|not checked|first 25/);
@@ -496,6 +496,19 @@ describe('real action layer', () => {
     );
     expect(await explain(async () => ({ items: [item], incomplete: false, limits: ['linked Jira work items are not checked on this site'] })))
       .toMatch(/linked Jira work items are not checked on this site/);
+    // Re-audit R09: a scope limit makes the result incomplete, but nothing
+    // failed "just now"; only the limit is named.
+    const scoped = await explain(async () => ({
+      items: [item],
+      incomplete: true,
+      failed: false,
+      limits: ['linked Jira work items are not checked on this site'],
+    }));
+    expect(scoped).toMatch(/Not checked: linked Jira work items are not checked on this site\./);
+    expect(scoped).not.toMatch(/just now/);
+    // A failure and a limit together: both are said.
+    expect(await explain(async () => ({ items: [], incomplete: true, failed: true, limits: ['there may be more than 25 linked Jira work items'] })))
+      .toMatch(/couldn't check all linked work just now[\s\S]*Not checked: there may be more than 25/);
     // A failed lookup still never turns into approval.
     expect(
       (await createLedgerActions(repo, { canView: allowAll, blast: async () => { throw new Error('graph down'); } }).checkConflicts({ plan })).findings[0],

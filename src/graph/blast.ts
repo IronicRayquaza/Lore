@@ -31,6 +31,11 @@ import { parseSourceAri } from '../ingest/aris';
 
 const MAX_ITEMS = 25;
 const MAX_TEAMS_FOR = 3;
+// Page sizes in the queries below. A lookup that comes back full may have
+// been cut, so the result is marked incomplete (Astra re-audit R09).
+const WORK_ITEMS_FIRST = 25;
+const PEOPLE_FIRST = 10;
+const TEAMS_FIRST = 5;
 
 export type GraphRequest = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
@@ -48,7 +53,7 @@ export const PAGE_WORK_ITEMS_CYPHER =
   'MATCH (page:ConfluencePage {ari: $id})-[:content_entity_links_entity]->(item:JiraWorkItem) RETURN item';
 
 const PAGE_WORK_ITEMS = `query precedent_pageWorkItems($queryKey: String!, $queryParams: CypherRequestParams) {
-  customQuery(queryKey: $queryKey, queryParams: $queryParams, first: 25) {
+  customQuery(queryKey: $queryKey, queryParams: $queryParams, first: ${WORK_ITEMS_FIRST}) {
     edges { node { columns { key value { __typename
       ... on CypherQueryResultNode { id data { __typename ... on JiraWorkItem { id key summary webUrl } } }
     } } } }
@@ -56,12 +61,12 @@ const PAGE_WORK_ITEMS = `query precedent_pageWorkItems($queryKey: String!, $quer
 }`;
 
 const PAGE_PEOPLE = `query precedent_pagePeople($id: ID!) {
-  owners: confluencePageOwners(id: $id, first: 10) { edges { node { __typename ... on AtlassianUser { id name } } } }
-  contributors: confluencePageContributors(id: $id, first: 10) { edges { node { __typename ... on AtlassianUser { id name } } } }
+  owners: confluencePageOwners(id: $id, first: ${PEOPLE_FIRST}) { edges { node { __typename ... on AtlassianUser { id name } } } }
+  contributors: confluencePageContributors(id: $id, first: ${PEOPLE_FIRST}) { edges { node { __typename ... on AtlassianUser { id name } } } }
 }`;
 
 const USER_TEAMS = `query precedent_userTeams($userId: ID!) {
-  atlassianUserInTeams(userId: $userId, first: 5) { edges { node { __typename ... on AtlassianTeam { id displayName profileUrl } } } }
+  atlassianUserInTeams(userId: $userId, first: ${TEAMS_FIRST}) { edges { node { __typename ... on AtlassianTeam { id displayName profileUrl } } } }
 }`;
 
 type Obj = Record<string, unknown>;
@@ -201,12 +206,19 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 export interface BlastResult {
   items: AtRiskItem[];
-  /** True if a lookup still failed after its retries: items may be missing some. */
+  /**
+   * True when the items may not be all the linked work: a lookup failed after
+   * its retries, or something wasn't looked at (see limits). The Map only
+   * gets this flag, so a skipped lookup must never read as "nothing linked"
+   * (Astra re-audit R09).
+   */
   incomplete: boolean;
+  /** True if a lookup still failed after its retries (an outage, not a limit). */
+  failed?: boolean;
   /**
    * What wasn't looked at by design, in plain words: no persisted query key,
-   * or more items than fit. Not a failure, so not `incomplete`; the plan check
-   * says it so no one reads the list as complete (Astra R09).
+   * a lookup that came back full, or more items than fit. The plan check
+   * names each one, so no one reads the list as complete (Astra R09).
    */
   limits?: string[];
   /**
@@ -225,7 +237,10 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
   const canOpenIssue = deps.canOpenIssue ?? canOpenIssueAsUser;
   const now = deps.now ?? (() => new Date());
   let retriesLeft = RETRY_BUDGET;
-  let incomplete = false;
+  let failed = false;
+  /** Lookups that came back full, so may have been cut (one line each). */
+  const cut = new Set<string>();
+  const full = (connection: unknown, size: number) => arr(obj(connection)['edges']).length >= size;
   let cachedAt: string | null = null;
   const saves: Promise<void>[] = [];
   const found: AtRiskItem[] = [];
@@ -244,7 +259,7 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
           continue;
         }
         log(`blast radius: ${what} failed`, error);
-        incomplete = true;
+        failed = true;
         return { transient };
       }
     }
@@ -300,22 +315,32 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
 
     if (key) {
       found.push(
-        ...(await savedLookup('linked issues', cacheKey('issues', source.ari), async () =>
-          workItemsFrom(await graph(PAGE_WORK_ITEMS, { queryKey: key, queryParams: { id: source.ari } })),
-        )),
+        ...(await savedLookup('linked issues', cacheKey('issues', source.ari), async () => {
+          const data = await graph(PAGE_WORK_ITEMS, { queryKey: key, queryParams: { id: source.ari } });
+          if (full(obj(data)['customQuery'], WORK_ITEMS_FIRST)) {
+            cut.add(`there may be more than ${WORK_ITEMS_FIRST} linked Jira work items`);
+          }
+          return workItemsFrom(data);
+        })),
       );
     }
     const pagePeople = await live('page people', async () => {
       const data = obj(await graph(PAGE_PEOPLE, { id: source.ari }));
+      if (full(data['owners'], PEOPLE_FIRST) || full(data['contributors'], PEOPLE_FIRST)) {
+        cut.add('there may be more page owners or contributors than listed');
+      }
       return [...people(data['owners'], 'page owner'), ...people(data['contributors'], 'contributor')];
     });
     found.push(...pagePeople);
     const owners = pagePeople.filter((p) => p.relation === 'page owner');
+    if (owners.length > MAX_TEAMS_FOR) cut.add(`teams are checked for the first ${MAX_TEAMS_FOR} page owners only`);
     for (const owner of owners.slice(0, MAX_TEAMS_FOR)) {
       found.push(
-        ...(await live('owner teams', async () =>
-          teams(await graph(USER_TEAMS, { userId: owner.ari })),
-        )),
+        ...(await live('owner teams', async () => {
+          const data = await graph(USER_TEAMS, { userId: owner.ari });
+          if (full(obj(data)['atlassianUserInTeams'], TEAMS_FIRST)) cut.add('a page owner may be in more teams than listed');
+          return teams(data);
+        })),
       );
     }
   }
@@ -331,6 +356,10 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
   const limits: string[] = [];
   const hasPage = decision.sources.some((s) => parseSourceAri(s.ari)?.kind === 'confluence-page');
   if (hasPage && !key) limits.push('linked Jira work items are not checked on this site');
+  limits.push(...cut);
   if (unique.length > MAX_ITEMS) limits.push(`only the first ${MAX_ITEMS} linked items are listed`);
-  return { items: unique.slice(0, MAX_ITEMS), incomplete, cachedAt, ...(limits.length ? { limits } : {}) };
+  // Anything not looked at makes the result incomplete too: the Map gets only
+  // this flag, and must never say "no linked work" for a lookup it skipped.
+  const incomplete = failed || limits.length > 0;
+  return { items: unique.slice(0, MAX_ITEMS), incomplete, failed, cachedAt, ...(limits.length ? { limits } : {}) };
 }
