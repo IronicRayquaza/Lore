@@ -79,6 +79,8 @@ modules:
     - key: decision-badge
       title: Decisions
       tooltip: Decisions on this page
+      # Shown until the status dot from ui-byline-properties loads.
+      icon: resource:ui-icons;lore.svg
       resource: ui-byline
       render: native
       viewportSize: medium
@@ -91,7 +93,7 @@ modules:
   jira:issuePanel:
     - key: decision-panel
       title: Decisions
-      icon: resource:ui-icons;decision.svg
+      icon: resource:ui-icons;lore.svg
       resource: ui-issue-panel
       render: native
       resolver:
@@ -103,7 +105,7 @@ modules:
     - key: decision-map
       title: Decision Map
       route: decision-map
-      icon: resource:ui-icons;decision.svg
+      icon: resource:ui-icons;lore.svg
       resource: ui-decision-map
       resolver:
         function: ui-resolver
@@ -113,6 +115,7 @@ modules:
   rovo:agent:
     - key: precedent-agent
       name: Lore
+      icon: resource:ui-icons;lore.svg
       description: Knows which team decisions are current, what changed, and what that puts at risk.
       prompt: |
         You are Lore. You tell people which team decision is current, how it
