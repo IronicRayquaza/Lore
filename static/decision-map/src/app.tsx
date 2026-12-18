@@ -77,6 +77,10 @@ export const App = () => {
   // Only says what to show: the backend never posts sample data.
   const sample = map.status === 'ready' && map.data.sample;
   const subject = subjects?.find((s) => s.id === id) ?? subjects?.[0];
+  const waitingOn = new Map<string, number>();
+  for (const e of queue.status === 'ready' ? queue.data.entries : []) {
+    waitingOn.set(e.subject, (waitingOn.get(e.subject) ?? 0) + 1);
+  }
   const onReviewed = () => {
     if (map.status === 'ready') map.refresh();
     if (queue.status === 'ready') queue.refresh();
@@ -91,6 +95,8 @@ export const App = () => {
       <div className="map">
         <SubjectList
           subjects={subjects}
+          waitingOn={waitingOn}
+          capped={map.status === 'ready' && map.data.capped}
           chosen={reviewing ? null : (subject?.id ?? null)}
           onChoose={choose}
           review={{

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import Textfield from '@atlaskit/textfield';
-import { sentence } from '../../../src/ui/format';
+import { sentence, standsLine } from '../../../src/ui/format';
 import type { MapSubject } from '../../../src/ui/map-types';
 import { filterSubjects, FILTERS, type Filter } from './filter';
 import { Loading, State } from './parts';
@@ -12,9 +12,13 @@ interface Props {
   onChoose: (id: string) => void;
   /** waiting is null while the queue loads or when it failed. */
   review: { waiting: number | null; open: boolean; onOpen: () => void };
+  /** Decisions waiting for review, by subject name. */
+  waitingOn: Map<string, number>;
+  /** True when the list hit its limit, so there may be more subjects. */
+  capped: boolean;
 }
 
-export const SubjectList = ({ subjects, chosen, onChoose, review }: Props) => (
+export const SubjectList = ({ subjects, chosen, onChoose, review, waitingOn, capped }: Props) => (
   <nav className="subjects" aria-label="Subjects">
     <button
       type="button"
@@ -25,14 +29,20 @@ export const SubjectList = ({ subjects, chosen, onChoose, review }: Props) => (
       Waiting for review {review.waiting !== null && <span className="count">{review.waiting}</span>}
     </button>
     {subjects ? (
-      <Subjects subjects={subjects} chosen={chosen} onChoose={onChoose} />
+      <Subjects subjects={subjects} chosen={chosen} onChoose={onChoose} waitingOn={waitingOn} capped={capped} />
     ) : (
       <Loading label="Loading subjects" />
     )}
   </nav>
 );
 
-const Subjects = ({ subjects, chosen, onChoose }: Pick<Props, 'chosen' | 'onChoose'> & { subjects: MapSubject[] }) => {
+const Subjects = ({
+  subjects,
+  chosen,
+  onChoose,
+  waitingOn,
+  capped,
+}: Pick<Props, 'chosen' | 'onChoose' | 'waitingOn' | 'capped'> & { subjects: MapSubject[] }) => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const shown = filterSubjects(subjects, query, filter);
@@ -51,6 +61,7 @@ const Subjects = ({ subjects, chosen, onChoose }: Pick<Props, 'chosen' | 'onChoo
           </button>
         ))}
       </div>
+      {capped && <p className="quiet">Showing up to {subjects.length} subjects, most recently changed first.</p>}
       {shown.length === 0 && <p className="quiet">No subjects match.</p>}
       <ul>
         {shown.map((s) => (
@@ -60,7 +71,7 @@ const Subjects = ({ subjects, chosen, onChoose }: Pick<Props, 'chosen' | 'onChoo
                 <span className="name">{sentence(s.name)}</span>
                 {s.contested && <State state="contested" />}
               </span>
-              <span className="quiet clip">{s.current.map(sentence).join(' · ') || 'Nothing current'}</span>
+              <span className="quiet clip">{standsLine(s.current, waitingOn.get(s.name) ?? 0)}</span>
             </button>
           </li>
         ))}

@@ -15,6 +15,8 @@ export interface MapSubject {
 }
 export interface MapSubjects {
   subjects: MapSubject[];
+  /** True when the list hit its limit, so there may be more subjects (re-audit R08). */
+  capped: boolean;
   /** True while the data is the sample ledger, not the real one. */
   sample: boolean;
 }

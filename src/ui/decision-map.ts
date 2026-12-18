@@ -23,10 +23,14 @@ export function stateIn(decision: Decision, decisions: Decision[], edges: Edge[]
   return decision.status === 'proposed' ? 'pending-review' : 'current';
 }
 
+/** The most subjects the Map lists at once. */
+export const MAP_LIMIT = 200;
+
 /** Contested subjects first, then the most recently changed. */
 export async function getMapSubjects(): Promise<MapSubjects> {
-  const { subjects } = await actions.listSubjects({ limit: 200 });
+  const { subjects } = await actions.listSubjects({ limit: MAP_LIMIT });
   return {
+    capped: subjects.length >= MAP_LIMIT,
     subjects: subjects
       .map(({ subject, current, decisionCount, lastChangedAt, contested }) => ({
         id: subject.id,

@@ -69,6 +69,23 @@ describe('decision map', () => {
     }
   });
 
+  // Re-audit R03, R08: a subject with only a decision in review says it is
+  // waiting, and a full list says there may be more.
+  it('says when a subject only has a decision waiting, and when the list is capped', async () => {
+    const { standsLine } = await import('../src/ui/format');
+    expect(standsLine(['redis'], 1)).toBe('Redis');
+    expect(standsLine([], 1)).toBe('1 waiting for review');
+    expect(standsLine([], 0)).toBe('Nothing current');
+    expect((await getMapSubjects()).capped).toBe(false);
+    const many = Array.from({ length: 200 }, () => (null as never));
+    const spy = vi.spyOn(actions, 'listSubjects').mockResolvedValueOnce({ subjects: many.map((_, i) => ({
+      subject: { id: `s${i}`, canonicalName: `s${i}`, aliases: [`s${i}`], createdAt: '2026-12-01T00:00:00.000Z' },
+      current: [], decisionCount: 0, lastChangedAt: '2026-12-01T00:00:00.000Z', contested: false,
+    })) });
+    expect((await getMapSubjects()).capped).toBe(true);
+    spy.mockRestore();
+  });
+
   it('lists the work at risk from a replaced decision', async () => {
     const { items, incomplete } = await getAtRisk('session-postgres');
     expect(items.map((i) => i.title)).toEqual([

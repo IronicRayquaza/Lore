@@ -146,3 +146,12 @@ export function ownerOf(decision: Pick<Decision, 'ownerAri' | 'ownerName'>): Own
   if (accountId) return { accountId };
   return decision.ownerName ? { name: decision.ownerName } : null;
 }
+
+/**
+ * What a Map subject's row says under its name. A subject whose only decision
+ * waits for review has nothing current, but says it is waiting (re-audit R03).
+ */
+export function standsLine(current: string[], waiting: number): string {
+  if (current.length > 0) return current.map(sentence).join(' · ');
+  return waiting > 0 ? `${waiting} waiting for review` : 'Nothing current';
+}
