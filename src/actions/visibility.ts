@@ -1,6 +1,7 @@
 // Viewer permissions for the action layer (Member A, T15 follow-up). The
 // ledger is read as the app, so before a decision is shown we check that the
-// viewing user can open at least one of its sources. Checks run as the user
+// viewing user can open its own source, and strip any other source they
+// can't (Astra re-audit R01). Checks run as the user
 // and are cached for the life of one action layer (one invocation).
 import api, { route } from '@forge/api';
 import type { Decision } from '../../packages/schema';
@@ -99,22 +100,37 @@ export function createUserCanView(deps: UserCanViewDeps = {}): CanView {
   };
 }
 
-/** Can the viewer open a source of this decision: yes, no, or unknown (every source that wasn't a no failed to check). */
-async function sight(canView: CanView, decision: Decision): Promise<'yes' | 'no' | 'unknown'> {
-  let failed = false;
-  for (const s of decision.sources) {
-    try {
-      if (await canView(s.ari)) return 'yes';
-    } catch {
-      failed = true;
-    }
+type Sight = { seen: 'yes'; decision: Decision } | { seen: 'no' | 'unknown' };
+
+/**
+ * Can the viewer see this decision, and as what? Its own source (the first:
+ * where its quote, rationale and owner came from) decides: yes, no, or
+ * unknown when that check failed. A decision the viewer may see goes out
+ * with only the sources they can open, so a citation added from somewhere
+ * they can't read never travels with it (Astra re-audit R01).
+ */
+async function sight(canView: CanView, decision: Decision): Promise<Sight> {
+  const [own, ...others] = decision.sources;
+  if (!own) return { seen: 'no' };
+  try {
+    if (!(await canView(own.ari))) return { seen: 'no' };
+  } catch {
+    return { seen: 'unknown' };
   }
-  return failed ? 'unknown' : 'no';
+  const open = await Promise.all(others.map((s) => canView(s.ari).catch(() => false)));
+  const sources = [own, ...others.filter((_, i) => open[i])];
+  return { seen: 'yes', decision: sources.length === decision.sources.length ? decision : { ...decision, sources } };
 }
 
-/** True when the viewer can open at least one source of the decision. A check that fails hides it. */
+/** True when the viewer can open the decision's own source. A check that fails hides it. */
 export async function canSee(canView: CanView, decision: Decision): Promise<boolean> {
-  return (await sight(canView, decision)) === 'yes';
+  return (await sight(canView, decision)).seen === 'yes';
+}
+
+/** The decision as this viewer may see it (hidden sources stripped), or null. */
+export async function seenAs(canView: CanView, decision: Decision): Promise<Decision | null> {
+  const s = await sight(canView, decision);
+  return s.seen === 'yes' ? s.decision : null;
 }
 
 export async function visibleOnly(canView: CanView, decisions: Decision[]): Promise<Decision[]> {
@@ -131,7 +147,7 @@ export async function checkVisible(
 ): Promise<{ visible: Decision[]; unchecked: Decision[] }> {
   const seen = await Promise.all(decisions.map((d) => sight(canView, d)));
   return {
-    visible: decisions.filter((_, i) => seen[i] === 'yes'),
-    unchecked: decisions.filter((_, i) => seen[i] === 'unknown'),
+    visible: seen.flatMap((s) => (s.seen === 'yes' ? [s.decision] : [])),
+    unchecked: decisions.filter((_, i) => seen[i]!.seen === 'unknown'),
   };
 }

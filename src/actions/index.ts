@@ -30,7 +30,7 @@ import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
 import { mentionsAny, usedWords } from './plan-reading';
 import { kvsReviewLock, kvsReviewLog, type DecisionSnapshot, type ReviewLock, type ReviewLog } from './review-log';
-import { canSee, checkVisible, createUserCanView, visibleOnly, type CanView } from './visibility';
+import { canSee, checkVisible, createUserCanView, seenAs, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
   postPageComment?: PostPageComment;
@@ -338,13 +338,14 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       uncheckedCurrent: unchecked.some(isCurrent),
     };
   }
+  // As the viewer may see them: hidden extra sources stripped (re-audit R01).
   async function visibleDecision(id: string): Promise<Decision | null> {
     const d = await repo.getDecision(id);
-    return d && (await canSee(canView, d)) ? d : null;
+    return d ? seenAs(canView, d) : null;
   }
   async function supersededBy(id: string): Promise<Decision | null> {
     const d = await repo.supersededBy(id);
-    return d && (await canSee(canView, d)) ? d : null;
+    return d ? seenAs(canView, d) : null;
   }
   async function findSubject(text: string): Promise<Subject | null> {
     const exact = await repo.findSubjectByAlias(text);

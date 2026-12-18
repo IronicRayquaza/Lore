@@ -515,6 +515,43 @@ describe('real action layer', () => {
     ).toMatchObject({ verdict: 'conflicts', atRisk: [] });
   });
 
+  it('a decision with several sources: its own source decides, hidden extras are stripped (R01 re-audit)', async () => {
+    const SECOND_PAGE = 'ari:cloud:confluence:c1:page/2';
+    const second = { ari: SECOND_PAGE, containerAri: SECOND_PAGE, kind: 'confluence-page' as const, version: 1, url: 'https://x/wiki/p/2', title: 'Notes' };
+    const run = async (hidden: string, origin: 'comment' | 'page') => {
+      const { repo, ids } = await ledger();
+      if (origin === 'comment') await repo.addSource(ids.redis.id, second); // Redis came from COMMENT
+      else {
+        // A decision that came from SECOND_PAGE, cited later in a restricted comment too.
+        const caching = await repo.createSubject('cache layer');
+        const d = await repo.insertDecision({ subjectId: caching.id, choice: 'Memcached', rationale: 'r', quote: 'We use Memcached.', ownerAri: null, confidence: 0.9, status: 'confirmed', validFrom: '2026-10-01T00:00:00.000Z', source: second });
+        await repo.addSource(d.id, { ari: COMMENT, containerAri: ISSUE, kind: 'jira-comment', version: null, url: 'https://x/browse/L-3?focusedCommentId=20', title: 'L-3' });
+      }
+      const actions = createLedgerActions(repo, { canView: async (ari) => ari !== hidden, blast: async () => ({ items: [], incomplete: false }) });
+      const outputs = [
+        await actions.getCurrentDecision({ subject: 'session storage' }),
+        await actions.getDecisionHistory({ subject: 'session storage' }),
+        await actions.getCurrentDecision({ subject: 'cache layer' }),
+        await actions.getDecisionsForContent({ ari: SECOND_PAGE }),
+        await actions.checkConflicts({ plan: 'Keep the session store in Redis. Use Memcached for the cache layer.' }),
+        await actions.listSubjects({}),
+      ];
+      return { outputs, text: JSON.stringify(outputs) };
+    };
+
+    // Redis's own source (the comment) is hidden: a readable second page doesn't reveal it.
+    const commentHidden = await run(COMMENT, 'comment');
+    expect(commentHidden.text).not.toContain(COMMENT);
+    const [current, history] = commentHidden.outputs as unknown as [{ current: unknown[] }, { decisions: { choice: string }[] }];
+    expect(current.current).toEqual([]);
+    expect(history.decisions.map((d) => d.choice)).toEqual(['Postgres']);
+    // Memcached's own source (a page) is readable: shown, without the hidden comment.
+    const extraHidden = await run(COMMENT, 'page');
+    expect(extraHidden.text).toContain('Memcached');
+    expect(extraHidden.text).not.toContain(COMMENT);
+    expect(extraHidden.text).not.toContain('focusedCommentId');
+  });
+
   it('listSubjects and listReviewQueue match the contract', async () => {
     const { actions, ids } = await ledger();
     const subjects = await actions.listSubjects({});
