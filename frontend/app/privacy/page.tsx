@@ -35,8 +35,14 @@ const ENTRIES: readonly Entry[] = [
         <li>how the decision relates to earlier ones, and whether someone confirmed or rejected it</li>
       </ul>
       <p>
-        It also keeps a list of the pages and comments it has checked, by their ID, so it doesn&apos;t check them twice. It
+        It also keeps a list of the pages and comments it has checked, by their ID, so it doesn&apos;t check them twice, and
+        the latest version of each page it has read, so it knows whether what it saved is still what the page says. It
         doesn&apos;t save the full text of your pages or comments.
+      </p>
+      <p>
+        To show the work that depends on a decision when the Teamwork Graph is briefly unavailable, Lore keeps the last list
+        of linked Jira tickets it found for up to 7 days: their IDs, titles and links. It checks each ticket again for the
+        person looking before showing it. It doesn&apos;t keep the people or teams it finds.
       </p>
     </>,
   ],
@@ -59,8 +65,9 @@ const ENTRIES: readonly Entry[] = [
     'Who can see it',
     <>
       <p>
-        Before Lore shows a decision, it checks that the person looking can open at least one of the pages or tickets it came
-        from. If they can&apos;t, the decision is hidden.
+        Before Lore shows a decision, it checks, as the person looking, that they can open the exact page or Jira comment the
+        decision came from. If they can&apos;t, the decision is hidden. If a decision was also found in other places that
+        person can&apos;t open, those are left out of what they see.
       </p>
       <p>
         We can see the app&apos;s technical logs, which Atlassian keeps for 30 days. They contain IDs and error messages, and
@@ -118,7 +125,7 @@ export default function Privacy() {
     <DocumentPage
       title="What Lore does with your data."
       intro="This is the privacy policy for the Lore app and this website. It says what we read, what we save and how you can delete it."
-      updated="14 December 2026"
+      updated="18 December 2026"
       entries={ENTRIES}
       other={{ href: '/terms', label: 'Read the terms and conditions' }}
     />
