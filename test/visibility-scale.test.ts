@@ -102,5 +102,44 @@ describe('viewer checks at scale (Astra R08)', () => {
     expect(stats.maxInFlight).toBeLessThanOrEqual(MAX_CHECKS_IN_FLIGHT);
     // 250 checks at 2 ms each, 8 at a time, is about 63 ms of waiting; logged for the record.
     console.log(`listSubjects over 250 subjects: ${queries} queries, ${stats.requests} checks, peak ${stats.maxInFlight} in flight, ${Math.round(elapsed)} ms`);
+
+    // A search is cut after the access rules too (re-audit R08: it used to
+    // take the first 200 matches by name, then hide some, and return 159).
+    const searching = createLedgerActions(repo, {
+      canView: createUserCanView({ checkPage: endpoint((id) => (Number(id) % 5 === 0 ? notFound : ok)).checkPage }),
+      blast: async () => ({ items: [], incomplete: false }),
+    });
+    expect((await searching.listSubjects({ query: 'topic', limit: 200 })).subjects).toHaveLength(200);
+    // "topic 1" matches topic 1, 10-19 and 100-199 (111); 22 of those are hidden.
+    const narrow = endpoint((id) => (Number(id) % 5 === 0 ? notFound : ok));
+    const one = createLedgerActions(repo, { canView: createUserCanView({ checkPage: narrow.checkPage }), blast: async () => ({ items: [], incomplete: false }) });
+    expect((await one.listSubjects({ query: 'topic 1', limit: 200 })).subjects).toHaveLength(89);
+    // Only the matching subjects' sources are checked.
+    expect(narrow.stats.requests).toBe(111);
+  });
+
+  it('the review queue fills its limit from decisions the viewer can see (re-audit R08)', async () => {
+    let clock = Date.parse('2026-12-01T00:00:00Z');
+    const repo = new LedgerRepo({ db: createSqliteExecutor(), now: () => (clock += 1000) });
+    for (let i = 0; i < 40; i++) {
+      const s = await repo.createSubject(`queue topic ${i}`);
+      await repo.insertDecision({
+        subjectId: s.id,
+        choice: `choice ${i}`,
+        rationale: '',
+        quote: 'q',
+        ownerAri: null,
+        confidence: 0.62,
+        status: 'proposed',
+        validFrom: '2026-10-01T00:00:00.000Z',
+        source: { ari: `ari:cloud:confluence:c1:page/${i}`, containerAri: `ari:cloud:confluence:c1:page/${i}`, kind: 'confluence-page', version: 1, url: `https://x/p/${i}`, title: 'p' },
+      });
+    }
+    // The 30 oldest are on pages this viewer can't open.
+    const canView = async (ari: string) => Number(ari.split('/').at(-1)) >= 30;
+    const actions = createLedgerActions(repo, { canView, blast: async () => ({ items: [], incomplete: false }) });
+    const queue = await actions.listReviewQueue({ limit: 5 });
+    expect(queue.items.map((i) => i.decision.choice)).toEqual(['choice 30', 'choice 31', 'choice 32', 'choice 33', 'choice 34']);
+    expect((await actions.listReviewQueue({ limit: 25 })).items).toHaveLength(10);
   });
 });

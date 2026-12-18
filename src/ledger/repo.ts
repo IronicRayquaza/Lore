@@ -478,10 +478,12 @@ export class LedgerRepo {
   }
 
   /** Proposed decisions waiting for their owner, oldest first. */
-  async pendingReview(limit = 25): Promise<Decision[]> {
+  /** Proposed decisions, oldest first; `offset` pages through them in a stable order. */
+  async pendingReview(limit = 25, offset = 0): Promise<Decision[]> {
+    const skip = Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0));
     return this.loadDecisions(
       `SELECT * FROM decisions WHERE status = 'proposed'
-       ORDER BY created_at LIMIT ${clampLimit(limit)}`,
+       ORDER BY created_at, id LIMIT ${clampLimit(limit)} OFFSET ${skip}`,
     );
   }
 

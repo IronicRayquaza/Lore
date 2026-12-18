@@ -56,6 +56,8 @@ function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
 }
 
 const newestFirst = (a: Decision, b: Decision) => Date.parse(b.validFrom) - Date.parse(a.validFrom);
+/** Most pages of the review queue read to fill one answer with visible items. */
+const MAX_QUEUE_PAGES = 8;
 /** "16 Dec 2026, 15:26 UTC": readable in an answer, whoever's time zone. */
 const utc = (iso: string) => {
   const d = new Date(iso);
@@ -524,10 +526,21 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       const { query, limit } = ACTION_SCHEMAS.listSubjects.input.parse(input);
       const wanted = normalizeAlias(query ?? '');
       const ledger = await repo.exportAll();
+      // Matched here over the whole ledger, not by a capped search: the cut to
+      // `limit` must come after the access rules (re-audit R08: a search used
+      // to take 200 matches by name first, then hide some).
       const matching = wanted
-        ? new Set((await repo.searchSubjects(wanted, 200)).map((s) => s.id))
+        ? new Set(
+            ledger.subjects
+              .filter((s) => [s.canonicalName, ...s.aliases].some((a) => normalizeAlias(a).includes(wanted)))
+              .map((s) => s.id),
+          )
         : null;
-      const visible = await visibleOnly(canView, ledger.decisions);
+      // Only the matching subjects' sources need a permission check.
+      const visible = await visibleOnly(
+        canView,
+        matching ? ledger.decisions.filter((d) => matching.has(d.subjectId)) : ledger.decisions,
+      );
       const visibleIds = new Set(visible.map((d) => d.id));
       const edges = ledger.edges.filter((e) => visibleIds.has(e.fromId) && visibleIds.has(e.toId));
       const byId = new Map(visible.map((d) => [d.id, d]));
@@ -571,8 +584,17 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
 
     async listReviewQueue(input) {
       const { limit } = ACTION_SCHEMAS.listReviewQueue.input.parse(input);
+      // Page through the queue until `limit` decisions this viewer can see, so
+      // hidden ones at the front can't empty it (re-audit R08). Bounded.
+      const shown: Decision[] = [];
+      const page = Math.max(limit, 25);
+      for (let offset = 0, pages = 0; shown.length < limit && pages < MAX_QUEUE_PAGES; offset += page, pages++) {
+        const batch = await repo.pendingReview(page, offset);
+        shown.push(...(await visibleOnly(canView, batch.filter(isCurrent))));
+        if (batch.length < page) break;
+      }
       const items = [];
-      for (const decision of await visibleOnly(canView, (await repo.pendingReview(limit)).filter(isCurrent))) {
+      for (const decision of shown.slice(0, limit)) {
         const conflictsWith = await rivalOf(decision);
         items.push({
           subject: await subjectOf(decision),
