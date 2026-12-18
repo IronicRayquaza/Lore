@@ -81,25 +81,36 @@ describe('blast radius', () => {
     expect(incomplete).toBe(true);
   });
 
-  it('marks a lookup that came back full as possibly cut, apart from a failure (R09 re-audit)', async () => {
+  it('marks a lookup as possibly cut only when it returns more than it lists, apart from a failure (R09 re-audit)', async () => {
     const node = (i: number) => ({
       node: { columns: [{ key: 'item', value: { __typename: 'CypherQueryResultNode', id: `n${i}`, data: { __typename: 'JiraWorkItem', id: `ari:cloud:jira:c1:issue/${7000 + i}`, key: `L-${i}`, summary: 's', webUrl: `https://x/browse/L-${i}` } } }] },
     });
-    const full = { customQuery: { edges: Array.from({ length: 25 }, (_, i) => node(i)) } };
-    const cut = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: full }), pageWorkItemsKey: 'k', log: () => {} });
+    const items = (n: number) => ({ customQuery: { edges: Array.from({ length: n }, (_, i) => node(i)) } });
+    const cut = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: items(26) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(cut).toMatchObject({ incomplete: true, failed: false });
     expect(cut.limits).toContain('there may be more than 25 linked Jira work items');
+    expect(cut.items.filter((i) => i.kind === 'jira-issue')).toHaveLength(25);
+    // Exactly 25 is all of them (the query asks for 26).
+    const exact = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: items(25) }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(exact.limits ?? []).not.toContain('there may be more than 25 linked Jira work items');
 
     const user = (i: number) => ({ node: { __typename: 'AtlassianUser', id: `ari:cloud:identity::user/o${i}`, name: `Owner ${i}` } });
-    const crowd = { owners: { edges: Array.from({ length: 10 }, (_, i) => user(i)) }, contributors: { edges: [] } };
-    const people = await blastRadius(decision([pageSource]), { graph: fakeGraph({ people: crowd }), pageWorkItemsKey: 'k', log: () => {} });
+    const crowd = (n: number) => ({ owners: { edges: Array.from({ length: n }, (_, i) => user(i)) }, contributors: { edges: [] } });
+    const people = await blastRadius(decision([pageSource]), { graph: fakeGraph({ people: crowd(11) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(people.incomplete).toBe(true);
     expect(people.limits).toEqual(['there may be more page owners or contributors than listed', 'teams are checked for the first 3 page owners only']);
+    expect(people.items.filter((i) => i.relation === 'page owner')).toHaveLength(10);
+    const ten = await blastRadius(decision([pageSource]), { graph: fakeGraph({ people: crowd(10) }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(ten.limits).toEqual(['teams are checked for the first 3 page owners only']);
 
     const team = (i: number) => ({ node: { __typename: 'AtlassianTeam', id: `ari:cloud:identity::team/t${i}`, displayName: `T${i}`, profileUrl: null } });
-    const busy = { atlassianUserInTeams: { edges: Array.from({ length: 5 }, (_, i) => team(i)) } };
-    const teams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy }), pageWorkItemsKey: 'k', log: () => {} });
+    const busy = (n: number) => ({ atlassianUserInTeams: { edges: Array.from({ length: n }, (_, i) => team(i)) } });
+    const teams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(6) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(teams.limits).toEqual(['a page owner may be in more teams than listed']);
+    expect(teams.items.filter((i) => i.relation === "owner's team")).toHaveLength(5);
+    // The demo's owner is in exactly 5 teams: complete, no warning.
+    const five = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(5) }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(five).toMatchObject({ incomplete: false, failed: false });
 
     const fine = await blastRadius(decision([pageSource]), { graph: fakeGraph(), pageWorkItemsKey: 'k', log: () => {} });
     expect(fine).toMatchObject({ incomplete: false, failed: false });
