@@ -11,9 +11,9 @@ vi.mock('@forge/sql', () => ({
 const { MIGRATIONS, runMigrations } = await import('../src/ledger/migrations');
 
 describe('ledger migrations', () => {
-  it('creates the six ledger tables, plus the LLM budget table', () => {
+  it('creates the six ledger tables, plus the LLM budget and page revision tables', () => {
     const tables = MIGRATIONS.flatMap(([, ddl]) => /CREATE TABLE IF NOT EXISTS (\w+)/.exec(ddl)?.[1] ?? []);
-    expect(tables).toEqual(['subjects', 'subject_aliases', 'decisions', 'sources', 'decision_edges', 'jobs', 'llm_budget']);
+    expect(tables).toEqual(['subjects', 'subject_aliases', 'decisions', 'sources', 'decision_edges', 'jobs', 'llm_budget', 'page_revisions']);
   });
 
   it('has unique, ordered names and one statement each', () => {

@@ -3,12 +3,13 @@
 //   -> per decision: resolve subject (free) -> store.
 // Supersession happens afterwards in reconcile (src/resolve/reconcile.ts), one
 // subject at a time, because jobs run in parallel and can't see each other.
-import { normalizeAlias } from '../../packages/schema';
+import { normalizeAlias, type Decision } from '../../packages/schema';
 import { BudgetRefusedError, type Budget } from '../extract/budget';
 import { extractDecisions, type ExtractionResult } from '../extract/extract';
 import { mightContainDecision } from '../extract/prefilter';
-import type { LedgerRepo } from '../ledger/repo';
+import type { LedgerRepo, PageRevisionOutcome } from '../ledger/repo';
 import { resolveSubject } from '../resolve/resolve';
+import { parseSourceAri } from './aris';
 import type { IngestJob } from './events';
 import type { FetchSource, SourceDocument } from './fetch';
 
@@ -39,13 +40,25 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
   if (!(await repo.claimJob(job.sourceAri, job.version))) return { status: 'duplicate' };
 
   const spend = { total: 0 };
+  // Which page version this job read, for the page's revision record (R05).
+  // Until the fetch answers, it's the version the event named.
+  let readVersion = job.version;
+  const revision = (outcome: PageRevisionOutcome) => recordRevision(repo, job.sourceAri, readVersion, outcome);
   try {
     const doc = await deps.fetchSource(job.sourceAri);
-    if (!doc) return await skip(repo, job, 'source not found or not readable');
-    if (!mightContainDecision(doc.text)) return await skip(repo, job, 'no decision cues');
+    if (!doc) {
+      await revision('unverified');
+      return await skip(repo, job, 'source not found or not readable');
+    }
+    readVersion = doc.version ?? job.version;
+    if (!mightContainDecision(doc.text)) {
+      await revision('empty'); // read, and nothing on it reads like a decision
+      return await skip(repo, job, 'no decision cues');
+    }
 
     const allowed = await budget.check();
     if (!allowed.ok) {
+      await revision('unverified');
       await repo.finishJob(job.sourceAri, job.version, { state: 'deferred', error: allowed.reason });
       return { status: 'deferred', reason: allowed.reason };
     }
@@ -56,6 +69,7 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
       result = await extract(doc, known);
     } catch (error) {
       if (error instanceof BudgetRefusedError) {
+        await revision('unverified');
         await repo.finishJob(job.sourceAri, job.version, { state: 'deferred', error: error.reason });
         return { status: 'deferred', reason: error.reason };
       }
@@ -66,9 +80,14 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
     if (result.dropped.length > 0) console.log('extract: dropped', job.sourceAri, result.dropped);
 
     const stored = await store(repo, doc, result);
+    // An answer whose every decision was dropped as unsupported (a quote not
+    // in the page, a bad shape) is not a check that the page states nothing.
+    const unsupported = result.dropped.some((d) => d.reason === 'quote not in the source' || d.reason === 'invalid shape');
+    await revision(result.decisions.length > 0 ? 'stated' : unsupported ? 'unverified' : 'empty');
     await repo.finishJob(job.sourceAri, job.version, { state: 'done', tokensUsed: spend.total });
     return { status: 'done', ...stored, tokens: spend.total };
   } catch (error) {
+    await revision('unverified');
     const message = error instanceof Error ? error.message : String(error);
     await repo.finishJob(job.sourceAri, job.version, {
       state: 'failed',
@@ -79,26 +98,73 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
   }
 }
 
+/** Page versions only: Jira comment edits aren't read, so comments have none. */
+async function recordRevision(
+  repo: LedgerRepo,
+  sourceAri: string,
+  version: number | null,
+  outcome: PageRevisionOutcome,
+): Promise<void> {
+  if (version === null || parseSourceAri(sourceAri)?.kind !== 'confluence-page') return;
+  // Never fails the job: until the hourly migration adds the table, a page
+  // just keeps its old view.
+  await repo.recordPageRevision(sourceAri, version, outcome).catch((error: unknown) => {
+    console.warn('ingest: could not record the page revision', sourceAri, version, outcome, error);
+  });
+}
+
 async function skip(repo: LedgerRepo, job: IngestJob, reason: string): Promise<JobOutcome> {
   await repo.finishJob(job.sourceAri, job.version, { state: 'skipped', error: reason });
   return { status: 'skipped', reason };
 }
 
-/** Stores new decisions; a later version of the same source repeating a decision adds nothing. */
+/**
+ * Stores what this version states (Astra re-audit R05). A choice the source
+ * already gave is recorded against this version too, so the page view knows
+ * the page still says it, when it still stands, was rejected in review, or
+ * the page said it at its last checked version as well (a page that was
+ * never corrected stays out of date). A replaced choice the page had stopped
+ * saying and now says again is a reversal ("back to Postgres"): a new
+ * decision, which reconcile compares with the current one.
+ */
 async function store(
   repo: LedgerRepo,
   doc: SourceDocument,
   result: ExtractionResult,
 ): Promise<{ decisionIds: string[]; subjectIds: string[] }> {
-  const fromThisSource = await repo.decisionsForContent(doc.sourceAri);
+  // Only decisions this source itself gave, not ones from comments inside it.
+  const fromThisSource = (await repo.decisionsForContent(doc.sourceAri)).filter((e) =>
+    e.sources.some((s) => s.ari === doc.sourceAri),
+  );
+  // The page's last checked version before this one; for a page read before
+  // revisions were recorded, the newest version any of its decisions cites.
+  const citedVersions = (d: Decision) => d.sources.filter((s) => s.ari === doc.sourceAri).map((s) => s.version ?? -1);
+  const lastChecked =
+    (doc.kind === 'confluence-page' ? (await repo.pageRevision(doc.sourceAri))?.checkedVersion : null) ??
+    Math.max(-1, ...fromThisSource.flatMap(citedVersions));
+  const source = {
+    ari: doc.sourceAri,
+    containerAri: doc.containerAri,
+    kind: doc.kind,
+    version: doc.version,
+    url: doc.url,
+    title: doc.title,
+  };
   const decisionIds: string[] = [];
   const subjectIds = new Set<string>();
   for (const d of result.decisions) {
     const subject = await resolveSubject(repo, d.subject);
-    const repeat = fromThisSource.some(
+    const same = fromThisSource.filter(
       (e) => e.subjectId === subject.id && normalizeAlias(e.choice) === normalizeAlias(d.choice),
     );
-    if (repeat) continue;
+    const standing = same.find(
+      (e) => e.validTo === null || e.status === 'rejected' || citedVersions(e).some((v) => v >= lastChecked),
+    );
+    if (standing) {
+      const cited = standing.sources.some((s) => s.ari === doc.sourceAri && s.version === doc.version);
+      if (!cited) await repo.addSource(standing.id, source);
+      continue;
+    }
     const saved = await repo.insertDecision({
       subjectId: subject.id,
       choice: d.choice,
@@ -109,14 +175,7 @@ async function store(
       confidence: d.confidence,
       status: d.confidence >= GO_LIVE_CONFIDENCE ? 'confirmed' : 'proposed',
       validFrom: `${d.decidedAt}T00:00:00.000Z`,
-      source: {
-        ari: doc.sourceAri,
-        containerAri: doc.containerAri,
-        kind: doc.kind,
-        version: doc.version,
-        url: doc.url,
-        title: doc.title,
-      },
+      source,
     });
     decisionIds.push(saved.id);
     subjectIds.add(subject.id);

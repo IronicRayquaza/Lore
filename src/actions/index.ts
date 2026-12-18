@@ -25,7 +25,7 @@ import {
 } from '../../packages/schema';
 import { blastRadius, type BlastResult } from '../graph/blast';
 import { parseSourceAri } from '../ingest/aris';
-import { LedgerRepo } from '../ledger/repo';
+import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
 import { mentionsAny, usedWords } from './plan-reading';
@@ -227,9 +227,20 @@ export function standing(current: Decision[], edges: Edge[]): Decision[] {
 export function statedNow(decisions: Decision[], ari: string): Decision[] {
   const version = (d: Decision) =>
     Math.max(-1, ...d.sources.filter((s) => s.ari === ari || s.containerAri === ari).map((s) => s.version ?? -1));
+  // Jira comments on one issue: a later comment has a higher id, whatever
+  // date its text names (re-audit R05).
+  const comment = (d: Decision) =>
+    Math.max(
+      -1,
+      ...d.sources
+        .filter((s) => s.containerAri === ari && s.kind === 'jira-comment')
+        .map((s) => Number(/\/(\d+)$/.exec(s.ari)?.[1] ?? -1)),
+    );
   const newer = (a: Decision, b: Decision) => {
     const [va, vb] = [version(a), version(b)];
     if (va >= 0 && vb >= 0 && va !== vb) return va > vb;
+    const [ca, cb] = [comment(a), comment(b)];
+    if (ca >= 0 && cb >= 0 && ca !== cb) return ca > cb;
     return a.validFrom > b.validFrom || (a.validFrom === b.validFrom && a.createdAt > b.createdAt);
   };
   return decisions.filter(
@@ -238,6 +249,36 @@ export function statedNow(decisions: Decision[], ari: string): Decision[] {
       !decisions.some((e) => e.id !== d.id && e.subjectId === d.subjectId && e.status !== 'rejected' && newer(e, d)),
   );
 }
+
+/** What a page states, given its latest read version (re-audit R05). */
+export interface PageStates {
+  /** Decisions the page states, as statedNow would show them. */
+  decisions: Decision[];
+  /**
+   * True when Lore couldn't read or check the page's latest version: the page
+   * may say something else now, so nothing on it may be shown as current or
+   * offered a draft. Warnings about older decisions it last stated stay.
+   */
+  unverified: boolean;
+}
+
+/**
+ * statedNow, plus the page's revision record: a page decision only counts if
+ * its page version is at least the last version Lore checked. So a checked
+ * version stating nothing clears the old evidence, and a repeated choice is
+ * kept because the pipeline cites it at the new version. A page with no
+ * record (not read since this change) keeps statedNow as it was.
+ */
+export function pageStates(decisions: Decision[], ari: string, revision: PageRevision | null): PageStates {
+  const pageVersion = (d: Decision) =>
+    Math.max(-1, ...d.sources.filter((s) => s.ari === ari).map((s) => s.version ?? -1));
+  const checked = revision?.checkedVersion ?? null;
+  const kept = checked === null ? decisions : decisions.filter((d) => pageVersion(d) < 0 || pageVersion(d) >= checked);
+  return { decisions: statedNow(kept, ari), unverified: revision?.outcome === 'unverified' };
+}
+
+/** True when a decision's evidence comes from the page itself (not a comment on it). */
+export const fromPage = (d: Decision, ari: string) => d.sources.some((s) => s.ari === ari);
 
 /** Subjects looked up per plan without being named in it. */
 const MAX_UNNAMED = 15;
@@ -277,6 +318,11 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     return standing(current, await repo.edgesTouching(current.map((d) => d.id)));
   };
   const decisionsForContent = async (ari: string) => visibleOnly(canView, await repo.decisionsForContent(ari));
+  /** What a page or issue states now, with the page's revision record (R05). */
+  const statesOfContent = async (ari: string): Promise<PageStates> => {
+    const revision = parseSourceAri(ari)?.kind === 'confluence-page' ? await repo.pageRevision(ari) : null;
+    return pageStates(await decisionsForContent(ari), ari, revision);
+  };
   /**
    * A subject's decisions and edges the viewer can see. uncheckedCurrent: a
    * current decision whose permission check failed, so the answer may be
@@ -492,6 +538,17 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       if (decision.status !== 'confirmed' || !isCurrent(decision)) {
         throw new Error(`draftPageUpdate: decision ${decision.id} is not confirmed and current`);
       }
+      // Only for a page whose latest version Lore checked and that still
+      // states an older decision on this subject (re-audit R05).
+      if (parseSourceAri(pageAri)?.kind === 'confluence-page') {
+        const { decisions: onPage, unverified } = await statesOfContent(pageAri);
+        if (unverified) {
+          throw new Error("draftPageUpdate: the latest version of this page couldn't be checked yet");
+        }
+        if (!onPage.some((d) => d.subjectId === decision.subjectId && d.id !== decision.id && d.validTo !== null)) {
+          throw new Error('draftPageUpdate: the page no longer states an older decision on this subject');
+        }
+      }
       const source = decision.sources.at(0);
       const draft = [
         `This page may be out of date on ${(await subjectOf(decision)).canonicalName}.`,
@@ -508,8 +565,9 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
 
     async getDecisionsForContent(input) {
       const { ari } = ACTION_SCHEMAS.getDecisionsForContent.input.parse(input);
+      const { decisions, unverified } = await statesOfContent(ari);
       const items = await Promise.all(
-        statedNow(await decisionsForContent(ari), ari).map(async (decision) => {
+        decisions.map(async (decision) => {
           const state = await stateOf(decision);
           return {
             subject: await subjectOf(decision),
@@ -519,7 +577,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
           };
         }),
       );
-      return output('getDecisionsForContent', { items });
+      // A page whose latest version couldn't be checked is never certified
+      // as current; warnings about what it last stated stay (re-audit R05).
+      const shown = unverified ? items.filter((i) => !(i.state === 'current' && fromPage(i.decision, ari))) : items;
+      return output('getDecisionsForContent', { items: shown });
     },
 
     // Bulk: the whole ledger in a few queries, permission checks in parallel,

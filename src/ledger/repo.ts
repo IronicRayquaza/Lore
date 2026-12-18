@@ -109,6 +109,20 @@ export interface NewEdge {
  */
 export type JobState = 'running' | 'done' | 'skipped' | 'deferred' | 'failed';
 
+/**
+ * What Lore made of a page version: it states decisions, it was read and
+ * states none, or it couldn't be read or checked (fetch failed, extraction
+ * failed or was put off, or every answer was dropped as unsupported).
+ */
+export type PageRevisionOutcome = 'stated' | 'empty' | 'unverified';
+export interface PageRevision {
+  /** The latest version Lore read (or tried to). */
+  version: number;
+  outcome: PageRevisionOutcome;
+  /** The latest version Lore read successfully (stated or empty); null if none. */
+  checkedVersion: number | null;
+}
+
 export interface JobRef {
   sourceAri: string;
   version: number;
@@ -286,7 +300,7 @@ export class LedgerRepo {
 
   /** Dev only: empties every ledger table, so the next backfill starts clean. */
   async resetAll(): Promise<void> {
-    for (const table of ['decision_edges', 'sources', 'decisions', 'subject_aliases', 'subjects', 'jobs']) {
+    for (const table of ['decision_edges', 'sources', 'decisions', 'subject_aliases', 'subjects', 'jobs', 'page_revisions']) {
       await this.db.execute(`DELETE FROM ${table}`);
     }
   }
@@ -558,6 +572,72 @@ export class LedgerRepo {
       const older = byId.get(edge.toId);
       return newer && older ? [{ edge, newer, older }] : [];
     });
+  }
+
+  // ---- Page revisions (Astra re-audit R05) ----
+
+  /**
+   * Records what Lore made of a version of a page. Only moves forward: an
+   * older version arriving late changes nothing, and the same version again
+   * (a retry) replaces its outcome.
+   */
+  async recordPageRevision(pageAri: string, version: number, outcome: PageRevisionOutcome): Promise<void> {
+    const now = this.now();
+    const checked = outcome === 'unverified' ? null : version;
+    const inserted = await this.db.execute(
+      'INSERT IGNORE INTO page_revisions (page_ari, version, outcome, checked_version, updated_at) VALUES (?, ?, ?, ?, ?)',
+      [pageAri, version, outcome, checked, now],
+    );
+    if (inserted > 0) return;
+    await this.db.execute(
+      'UPDATE page_revisions SET version = ?, outcome = ?, updated_at = ? WHERE page_ari = ? AND version <= ?',
+      [version, outcome, now, pageAri, version],
+    );
+    if (checked !== null) {
+      await this.db.execute(
+        `UPDATE page_revisions SET checked_version = ?, updated_at = ?
+         WHERE page_ari = ? AND (checked_version IS NULL OR checked_version <= ?)`,
+        [checked, now, pageAri, checked],
+      );
+    }
+  }
+
+  /** The latest version of a page Lore read, or null if none since R05. */
+  async pageRevision(pageAri: string): Promise<PageRevision | null> {
+    return (await this.pageRevisions([pageAri])).get(pageAri) ?? null;
+  }
+
+  /** Latest read versions for several pages at once (the Map, in one query). */
+  async pageRevisions(pageAris: string[]): Promise<Map<string, PageRevision>> {
+    const unique = [...new Set(pageAris)];
+    if (unique.length === 0) return new Map();
+    let rows: {
+      page_ari: string;
+      version: number | string;
+      outcome: PageRevisionOutcome;
+      checked_version: number | string | null;
+    }[];
+    try {
+      rows = await this.db.select(
+        `SELECT page_ari, version, outcome, checked_version FROM page_revisions
+         WHERE page_ari IN (${placeholders(unique.length)})`,
+        unique,
+      );
+    } catch (error) {
+      // Before the migration that adds the table has run: no revisions yet.
+      console.warn('ledger: page revisions unavailable', error);
+      return new Map();
+    }
+    return new Map(
+      rows.map((r) => [
+        r.page_ari,
+        {
+          version: num(r.version),
+          outcome: r.outcome,
+          checkedVersion: r.checked_version === null ? null : num(r.checked_version),
+        },
+      ]),
+    );
   }
 
   // ---- Jobs (ingest log, dedupe on source + version) ----

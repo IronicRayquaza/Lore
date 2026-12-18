@@ -106,6 +106,19 @@ export const MIGRATIONS: ReadonlyArray<readonly [string, string]> = [
       PRIMARY KEY (day)
     )`,
   ],
+  // The latest version of each Confluence page Lore read, and whether that
+  // read succeeded (Astra re-audit R05). Only ever moves to a higher version.
+  [
+    'v009_create_page_revisions',
+    `CREATE TABLE IF NOT EXISTS page_revisions (
+      page_ari VARCHAR(255) NOT NULL,
+      version INT NOT NULL,
+      outcome VARCHAR(16) NOT NULL,
+      checked_version INT NULL,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (page_ari)
+    )`,
+  ],
 ];
 
 /** Applies pending migrations and returns the names of all applied ones. */
