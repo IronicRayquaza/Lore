@@ -129,28 +129,96 @@ const squash = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * squash, plus where each kept character came from in the original, so a
+ * match can be cut back out of the source in its own spelling.
+ */
+function squashMapped(text: string): { s: string; at: number[] } {
+  let s = '';
+  const at: number[] = [];
+  let space = false;
+  for (let i = 0; i < text.length; i++) {
+    let c = text[i]!;
+    if (/[‘’“”"'`]/.test(c)) continue;
+    if (/\s/.test(c)) {
+      space = s.length > 0;
+      continue;
+    }
+    if (space) {
+      s += ' ';
+      at.push(i - 1);
+      space = false;
+    }
+    if (/[–—]/.test(c)) c = '-';
+    s += c.toLowerCase();
+    at.push(i);
+  }
+  return { s, at };
+}
+
 /** Shortest quote worth showing in quotation marks: a word or two, not "We". */
 const MIN_QUOTE_CHARS = 8;
+/** Letters or digits a quote needs: eight exclamation marks quote nothing. */
+const MIN_QUOTE_LETTERS = 6;
+/** Words that turn a statement around (after squash drops apostrophes). */
+const NEGATION =
+  /\b(?:not|never|no|nor|neither|without|cannot|dont|doesnt|didnt|wont|wouldnt|cant|couldnt|shouldnt|isnt|arent|wasnt|werent|mustnt|havent|hasnt|hadnt|neednt|no longer)\b/;
+/** Words that make a statement conditional. */
+const CONDITION = /\b(?:unless|except|until|if|provided|only|once|when)\b/;
+/** Words that make the quoted part conditional when they follow it. */
+const CONDITION_AFTER = /^\s*,?\s*(?:unless|except|until|if|provided|as long as|only if|only when)\b/;
 
 /**
- * True when the quote appears in the text, ignoring case, quotes and spacing.
- * A quote shortened with "…" must match each piece, in order. An empty or
- * trivial quote never matches (Astra R06).
+ * The quote as the source writes it, or null when the source doesn't say it.
+ * Matching ignores case, quotes and spacing; a quote shortened with "…" must
+ * match each piece in order, and what it leaves out can't hold a negation or
+ * a condition. A match just after "not" ("Do not | use Redis") or just before
+ * "unless" doesn't count either: the quote would say the opposite of the
+ * source. Empty, trivial and punctuation-only quotes never match. Returns the
+ * source's own spelling, pieces joined with " … " (Astra R06, re-audit).
  */
-export function quoteInText(quote: string, text: string): boolean {
+export function quoteFromText(quote: string, text: string): string | null {
   const pieces = squash(quote)
     .split(/\s*(?:\.{3}|…)\s*/)
     .map((p) => p.replace(/[.\s]+$/, '').trim())
     .filter(Boolean);
-  if (pieces.join(' ').length < MIN_QUOTE_CHARS) return false;
-  const source = squash(text);
-  let from = 0;
-  for (const piece of pieces) {
-    const at = source.indexOf(piece, from);
-    if (at < 0) return false;
-    from = at + piece.length;
+  const joined = pieces.join(' ');
+  if (joined.length < MIN_QUOTE_CHARS) return null;
+  if ((joined.match(/[\p{L}\p{N}]/gu) ?? []).length < MIN_QUOTE_LETTERS) return null;
+  const { s: source, at } = squashMapped(text);
+  const sentenceBefore = (i: number) => source.slice(0, i).split(/[.!?;:\n]/).at(-1)!;
+  const sentenceAfter = (i: number) => source.slice(i).split(/[.!?;\n]/)[0]!;
+
+  // Try each place the first piece appears: the first may follow a "not".
+  for (let start = source.indexOf(pieces[0]!); start >= 0; start = source.indexOf(pieces[0]!, start + 1)) {
+    const lead = sentenceBefore(start).trim().split(/\s+/).slice(-3).join(' ');
+    if (NEGATION.test(lead.replace(/\bno\b(?! longer)/g, ''))) continue; // "no doubt we use" still says it
+    const spans: [number, number][] = [[start, start + pieces[0]!.length]];
+    let ok = true;
+    for (const piece of pieces.slice(1)) {
+      const from = spans.at(-1)![1];
+      const next = source.indexOf(piece, from);
+      const gap = next < 0 ? '' : source.slice(from, next);
+      if (next < 0 || NEGATION.test(gap) || CONDITION.test(gap)) {
+        ok = false;
+        break;
+      }
+      spans.push([next, next + piece.length]);
+    }
+    if (!ok) continue; // a later start may sit closer to the next piece
+    const end = spans.at(-1)!;
+    if (CONDITION_AFTER.test(sentenceAfter(end[1]))) continue;
+    // Keep the source's own full stop when the quote ends with one.
+    const stop = /[.!?]$/.exec(squash(quote))?.[0];
+    if (stop && source[end[1]] === stop) end[1] += 1;
+    return spans.map(([a, b]) => text.slice(at[a]!, at[b - 1]! + 1).trim()).join(' … ');
   }
-  return true;
+  return null;
+}
+
+/** True when the source says what the quote says (see quoteFromText). */
+export function quoteInText(quote: string, text: string): boolean {
+  return quoteFromText(quote, text) !== null;
 }
 
 const MONTHS = [
@@ -199,7 +267,9 @@ export function parseExtraction(args: unknown, doc: SourceDocument): Omit<Extrac
     // Lore shows the quote in quotation marks as the source's own words, so a
     // quote the source doesn't contain drops the decision, however sure the
     // model is (it used to cost 0.25, which still let 1.0 reach go-live).
-    if (!quoteInText(d.quote, doc.text)) {
+    // What's stored is the source's own wording, not the model's copy of it.
+    const quote = quoteFromText(d.quote, doc.text);
+    if (quote === null) {
       dropped.push({ choice: d.choice, reason: 'quote not in the source' });
       continue;
     }
@@ -213,7 +283,7 @@ export function parseExtraction(args: unknown, doc: SourceDocument): Omit<Extrac
       rationale: d.rationale,
       owner: signature?.owner ?? (d.owner || null),
       decidedAt: signature?.date ?? toDate(d.decidedAt, doc.writtenAt),
-      quote: d.quote.length > 280 ? `${d.quote.slice(0, 279)}…` : d.quote,
+      quote: quote.length > 280 ? `${quote.slice(0, 279)}…` : quote,
       confidence: Math.round(confidence * 100) / 100,
     });
   }

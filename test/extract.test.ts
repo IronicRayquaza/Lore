@@ -11,9 +11,11 @@ import {
   extractDecisions,
   parseExtraction,
   parseSignature,
+  quoteFromText,
   quoteInText,
   type LlmChat,
 } from '../src/extract/extract';
+import { readFileSync } from 'node:fs';
 import { mightContainDecision } from '../src/extract/prefilter';
 import { adfToText, storageToText } from '../src/extract/text';
 import type { SourceDocument } from '../src/ingest/fetch';
@@ -192,6 +194,49 @@ describe('parseExtraction', () => {
     expect(quoteInText('We will store user sessions … in a table called sessions.', doc.text)).toBe(true);
     expect(quoteInText('in a table called sessions ... We will store user sessions', doc.text)).toBe(false);
     expect(quoteInText('We will store user sessions … in Redis.', doc.text)).toBe(false);
+  });
+
+  it('rejects a quote whose cut changes what the source says (R06 re-audit)', () => {
+    const src = 'We do not use Redis for sessions.\nDo not use Redis for sessions.\nAsha Rao, 14 September 2026';
+    // An omission that drops the negation.
+    expect(quoteFromText('We … use Redis for sessions.', src)).toBeNull();
+    // A piece that starts just after "not".
+    expect(quoteFromText('use Redis for sessions.', src)).toBeNull();
+    expect(quoteFromText('Redis for sessions', src)).toBeNull();
+    // Punctuation quotes nothing.
+    expect(quoteFromText('!!!!!!!!', 'Yes!!!!!!!! We ship.')).toBeNull();
+    // A dropped condition.
+    const cond = 'We use Redis for sessions unless traffic doubles.';
+    expect(quoteFromText('We use Redis for sessions.', cond)).toBeNull();
+    expect(quoteFromText('We use Redis … traffic doubles.', 'We use Redis only if traffic doubles.')).toBeNull();
+    // Still fine: the whole negated sentence, a clean cut, "no doubt", a later clean match.
+    expect(quoteFromText('We do not use Redis for sessions.', src)).toBe('We do not use Redis for sessions.');
+    expect(quoteFromText('There is no doubt we use Redis', 'There is no doubt we use Redis.')).not.toBeNull();
+    expect(
+      quoteFromText('We use Redis … for sessions.', 'We use Postgres. We do not use X. We use Redis for sessions.'),
+    ).toBe('We use Redis … for sessions.');
+  });
+
+  it('stores the source spelling, not the model copy (R06 re-audit)', () => {
+    const text = { ...doc, text: 'We will store user sessions in “Postgres”.\nAsha Rao, 14 September 2026' };
+    const { decisions } = parseExtraction({ decisions: [{ ...good, quote: 'we will STORE user sessions in postgres.' }] }, text);
+    expect(decisions[0]?.quote).toBe('We will store user sessions in “Postgres”.');
+    // A tail invented after character 280 still drops the decision.
+    const long = 'We will store user sessions in our main Postgres database, in a table called sessions. '.repeat(4).trim();
+    const tail = { ...doc, text: `${long}\nAsha Rao, 14 September 2026` };
+    const invented = parseExtraction({ decisions: [{ ...good, quote: `${long} And we will shard it by region.` }] }, tail);
+    expect(invented.dropped).toEqual([{ choice: good.choice, reason: 'quote not in the source' }]);
+  });
+
+  it('still finds every recorded seed quote in its source (R06 regression)', () => {
+    const ledger = JSON.parse(readFileSync(new URL('../seed/recorded/ledger.json', import.meta.url), 'utf8')) as {
+      decisions: { quote: string }[];
+    };
+    const bodies = story.items.map(seedText);
+    expect(ledger.decisions.length).toBeGreaterThanOrEqual(32);
+    for (const d of ledger.decisions) {
+      expect(bodies.some((b) => quoteFromText(d.quote, b) !== null), d.quote).toBe(true);
+    }
   });
 
   it('throws on output that is not a decisions list', () => {
