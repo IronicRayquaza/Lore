@@ -64,8 +64,8 @@ The rest of this section is for running your own copy from the source code, for 
 ### Deploy
 
 ```bash
-git clone https://github.com/IronicRayquaza/atlassian-submission.git
-cd atlassian-submission
+git clone https://github.com/IronicRayquaza/Lore.git
+cd Lore
 npm ci                      # installs packages and builds the Decision Map page
 forge register              # gives the app your own ID in manifest.yml
 forge deploy -e development
