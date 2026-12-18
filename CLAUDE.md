@@ -1,14 +1,12 @@
 # Precedent: team status protocol
 
-Live status lives in Notion (use the Notion MCP tools):
-- Hub page: https://app.notion.com/p/433aa578a79081f99240dd3df4f2d18d
-- Task board data source: collection://433aa578-a790-8100-9119-000b5f631453
-- Activity log data source: collection://433aa578-a790-81dd-996e-000b516ef600
-- Milestones and tasks page: https://app.notion.com/p/433aa578a7908120b496d95123b133bc
-- Architecture page: https://app.notion.com/p/433aa578a79081ea806affd9b7fcefd9
-Offline copies of the plan: docs/plan/*.md in this repo.
+Live status lives in the team's private Notion workspace (use the Notion MCP
+tools): a hub page, a Task board, an Activity log, and Milestones and
+Architecture pages. Their links are in CLAUDE.local.md, which is not
+committed.
 
-Who I am: read CLAUDE.local.md ("I am Member A" or "I am Member B").
+Who I am: read CLAUDE.local.md ("I am Member A" or "I am Member B"), which
+also lists the Notion links above.
 
 ## Every session
 1. Query the Task board for my rows (Owner = me or Both) and the 10 newest
