@@ -4,11 +4,26 @@
 import type Resolver from '@forge/resolver';
 import { z } from 'zod';
 import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
-import { createLedgerActions, statedNow } from '../actions';
+import { createLedgerActions, pageStates } from '../actions';
+import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { SAMPLE, actions } from '../agent/actions';
 import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
 
 type History = { decisions: Decision[]; edges: Edge[] };
+
+/** The latest version Lore read of each page, by page ARI (re-audit R05). */
+export type Revisions = Map<string, PageRevision>;
+export type LoadRevisions = (pageAris: string[]) => Promise<Revisions>;
+
+let repo: LedgerRepo | undefined;
+/** One query for all the pages. Sample data has no pages to read, so none. */
+export const loadRevisions: LoadRevisions = async (pageAris) =>
+  SAMPLE || pageAris.length === 0 ? new Map() : (repo ??= new LedgerRepo()).pageRevisions(pageAris);
+
+/** The Confluence pages the decisions were read from. */
+export const pageArisOf = (decisions: Decision[]): string[] => [
+  ...new Set(decisions.flatMap((d) => d.sources.filter((s) => s.kind === 'confluence-page').map((s) => s.ari))),
+];
 
 /** What stands today in place of a replaced or rejected decision; null if nothing does. */
 export function replacementOf(decision: Decision, { decisions, edges }: History): Decision | null {
@@ -35,9 +50,11 @@ export function replacementOf(decision: Decision, { decisions, edges }: History)
 /**
  * Confluence pages that still state a decision which no longer stands. A page
  * that was since corrected (it states a newer decision on the subject) is left
- * out, by the same rule as the page badge (Astra R05).
+ * out, by the same rule as the page badge (Astra R05). So is a page whose
+ * latest version Lore couldn't check: it may say something else now, and
+ * draftPageUpdate refuses it (re-audit R05).
  */
-export function stalePagesOf(decision: Decision, history: History): StalePage[] {
+export function stalePagesOf(decision: Decision, history: History, revisions: Revisions = new Map()): StalePage[] {
   const standing = replacementOf(decision, history);
   if (!standing) return [];
   const upToDate = new Set(standing.sources.map((s) => s.ari));
@@ -45,7 +62,10 @@ export function stalePagesOf(decision: Decision, history: History): StalePage[] 
     history.decisions.filter(
       (d) => d.subjectId === decision.subjectId && d.sources.some((s) => s.ari === ari || s.containerAri === ari),
     );
-  const stillStated = (ari: string) => statedNow(onPage(ari), ari).some((d) => d.id === decision.id);
+  const stillStated = (ari: string) => {
+    const page = pageStates(onPage(ari), ari, revisions.get(ari) ?? null);
+    return !page.unverified && page.decisions.some((d) => d.id === decision.id);
+  };
   return decision.sources
     .filter((s) => s.kind === 'confluence-page' && !upToDate.has(s.ari) && stillStated(s.ari))
     .map((s) => ({ ari: s.ari, title: s.title ?? 'Confluence page', url: s.url }));
@@ -77,6 +97,7 @@ export async function review(
   decisionId: string,
   verdict: 'confirm' | 'reject',
   layer: PrecedentActions = actions,
+  revisionsOf: LoadRevisions = loadRevisions,
 ): Promise<ReviewOutcome | null> {
   const { items } = await layer.listReviewQueue({ limit: 100 });
   const entry = items.find((i) => [i.decision.id, i.conflictsWith?.id].includes(decisionId));
@@ -88,11 +109,12 @@ export async function review(
 
   const stood = new Set(before.decisions.filter(isCurrent).map((d) => d.id));
   const dropped = after.decisions.filter((d) => d.id !== decisionId && stood.has(d.id) && !isCurrent(d));
+  const revisions = await revisionsOf(pageArisOf(dropped));
   return {
     subject,
     decision,
     verdict,
-    dropped: dropped.map((d) => ({ decision: d, stalePages: stalePagesOf(d, after) })),
+    dropped: dropped.map((d) => ({ decision: d, stalePages: stalePagesOf(d, after, revisions) })),
   };
 }
 
@@ -105,11 +127,14 @@ export async function updatePage(
   input: { subject: string; decisionId: string; pageAri: string; post: boolean },
   layer: PrecedentActions = actions,
   sample = SAMPLE,
+  revisionsOf: LoadRevisions = loadRevisions,
 ): Promise<PageUpdate | null> {
   const history = await layer.getDecisionHistory({ subject: input.subject });
   const stale = history.decisions.find((d) => d.id === input.decisionId);
   const standing = stale && replacementOf(stale, history);
-  if (!stale || !standing || !stalePagesOf(stale, history).some((p) => p.ari === input.pageAri)) return null;
+  if (!stale || !standing) return null;
+  const revisions = await revisionsOf([input.pageAri]);
+  if (!stalePagesOf(stale, history, revisions).some((p) => p.ari === input.pageAri)) return null;
   // Sample data never reaches a real page, so don't claim that it did.
   const post = input.post && !sample;
   const result = await layer.draftPageUpdate({ decisionId: standing.id, pageAri: input.pageAri, post });

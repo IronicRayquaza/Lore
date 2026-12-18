@@ -154,4 +154,44 @@ describe('stale pages (Astra R05)', () => {
     const corrected = { decisions: [...ledger.decisions, fix], edges: ledger.edges };
     expect(stalePagesOf(old, corrected).map((p) => p.ari)).not.toContain(page.ari);
   });
+
+  // Re-audit R05: the page's latest read version decides, through pageStates.
+  it('follows the latest version Lore read of the page', async () => {
+    const { stalePagesOf } = await import('../src/ui/review');
+    const ledger = structuredClone(MOCK_LEDGER);
+    const old = ledger.decisions.find((d) => d.id === ID.postgresSessions)!;
+    const page = old.sources.find((s) => s.kind === 'confluence-page')!;
+    const v = page.version ?? 1;
+    const history = { decisions: ledger.decisions, edges: ledger.edges };
+    const stale = (outcome: 'stated' | 'empty' | 'unverified', version: number, checkedVersion: number | null) =>
+      stalePagesOf(old, history, new Map([[page.ari, { version, outcome, checkedVersion }]])).map((p) => p.ari);
+
+    // The version that stated the old choice is still the latest checked one.
+    expect(stale('stated', v, v)).toContain(page.ari);
+    // A newer version Lore couldn't read or check: no draft for it.
+    expect(stale('unverified', v + 1, v)).toEqual([]);
+    // A newer version that was checked and states nothing clears the old evidence.
+    expect(stale('empty', v + 1, v + 1)).toEqual([]);
+  });
+
+  it('offers no draft for a page whose latest version is unverified', async () => {
+    const layer = createMockActions();
+    const old = MOCK_LEDGER.decisions.find((d) => d.id === ID.postgresSessions)!;
+    const page = old.sources.find((s) => s.kind === 'confluence-page')!;
+    const input = { subject: 'session storage', decisionId: old.id, pageAri: page.ari, post: false };
+    const unverified = async () =>
+      new Map([[page.ari, { version: (page.version ?? 1) + 1, outcome: 'unverified' as const, checkedVersion: page.version ?? 1 }]]);
+    expect(await updatePage(input, layer, true, unverified)).toBeNull();
+    expect(await updatePage(input, layer, true, async () => new Map())).not.toBeNull();
+
+
+    // The Map's timeline (sample data) loads the revisions once and follows them.
+    const plain = (await getSubjectTimeline('session storage'))!.items;
+    const offered = plain.flatMap((i) => i.stalePages.map((p) => p.ari));
+    expect(offered.length).toBeGreaterThan(0);
+    const allUnverified = async (aris: string[]) =>
+      new Map(aris.map((ari) => [ari, { version: 99, outcome: 'unverified' as const, checkedVersion: 1 }]));
+    const items = (await getSubjectTimeline('session storage', allUnverified))!.items;
+    expect(items.flatMap((i) => i.stalePages)).toEqual([]);
+  });
 });

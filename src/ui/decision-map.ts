@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { Id, isCurrent, type Decision, type DecisionState, type Edge } from '../../packages/schema';
 import { SAMPLE, actions } from '../agent/actions';
 import type { AtRisk, MapSubjects, SubjectTimeline, TimelineItem } from './map-types';
-import { stalePagesOf } from './review';
+import { loadRevisions, pageArisOf, stalePagesOf, type LoadRevisions } from './review';
 
 /** The same rules as the contract's DecisionState, worked out from a subject's history. */
 export function stateIn(decision: Decision, decisions: Decision[], edges: Edge[]): DecisionState {
@@ -56,15 +56,20 @@ export function relationsOf(decision: Decision, decisions: Decision[], edges: Ed
 }
 
 /** Newest first. null when the subject no longer exists. */
-export async function getSubjectTimeline(name: string): Promise<SubjectTimeline | null> {
+export async function getSubjectTimeline(
+  name: string,
+  revisionsOf: LoadRevisions = loadRevisions,
+): Promise<SubjectTimeline | null> {
   const { subject, decisions, edges } = await actions.getDecisionHistory({ subject: name });
   if (!subject) return null;
+  // Every page's latest read version in one query (re-audit R05).
+  const revisions = await revisionsOf(pageArisOf(decisions.filter((d) => d.validTo !== null)));
   const items: TimelineItem[] = decisions
     .map((decision) => ({
       decision,
       state: stateIn(decision, decisions, edges),
       relations: relationsOf(decision, decisions, edges),
-      stalePages: decision.validTo === null ? [] : stalePagesOf(decision, { decisions, edges }),
+      stalePages: decision.validTo === null ? [] : stalePagesOf(decision, { decisions, edges }, revisions),
     }))
     .reverse();
   return { id: subject.id, name: subject.canonicalName, items };
