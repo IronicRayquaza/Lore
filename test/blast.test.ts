@@ -86,13 +86,17 @@ describe('blast radius', () => {
       node: { columns: [{ key: 'item', value: { __typename: 'CypherQueryResultNode', id: `n${i}`, data: { __typename: 'JiraWorkItem', id: `ari:cloud:jira:c1:issue/${7000 + i}`, key: `L-${i}`, summary: 's', webUrl: `https://x/browse/L-${i}` } } }] },
     });
     const items = (n: number) => ({ customQuery: { edges: Array.from({ length: n }, (_, i) => node(i)) } });
-    const cut = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: items(26) }), pageWorkItemsKey: 'k', log: () => {} });
+    const cut = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: items(25) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(cut).toMatchObject({ incomplete: true, failed: false });
-    expect(cut.limits).toContain('there may be more than 25 linked Jira work items');
-    expect(cut.items.filter((i) => i.kind === 'jira-issue')).toHaveLength(25);
-    // Exactly 25 is all of them (the query asks for 26).
-    const exact = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: items(25) }), pageWorkItemsKey: 'k', log: () => {} });
-    expect(exact.limits ?? []).not.toContain('there may be more than 25 linked Jira work items');
+    expect(cut.limits).toContain('there may be more than 24 linked Jira work items');
+    expect(cut.items.filter((i) => i.kind === 'jira-issue')).toHaveLength(24);
+    // Exactly 24 is all of them (the query asks for 25, the graph's most).
+    const exact = await blastRadius(decision([pageSource]), { graph: fakeGraph({ items: items(24) }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(exact.limits ?? []).not.toContain('there may be more than 24 linked Jira work items');
+    // The graph refuses first > 25 on the persisted query (seen live 18 Dec).
+    const asked = vi.fn<GraphRequest>(async () => items(1));
+    await blastRadius(decision([pageSource]), { graph: asked, pageWorkItemsKey: 'k', log: () => {} });
+    expect(asked.mock.calls.find(([q]) => q.includes('customQuery'))![0]).toMatch(/first: 25\b/);
 
     const user = (i: number) => ({ node: { __typename: 'AtlassianUser', id: `ari:cloud:identity::user/o${i}`, name: `Owner ${i}` } });
     const crowd = (n: number) => ({ owners: { edges: Array.from({ length: n }, (_, i) => user(i)) }, contributors: { edges: [] } });

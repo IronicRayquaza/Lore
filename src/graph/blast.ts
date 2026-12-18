@@ -34,7 +34,8 @@ const MAX_TEAMS_FOR = 3;
 // How many of each lookup are listed. Each query asks for one more: only an
 // extra row proves the list was cut, and then the result is marked
 // incomplete (Astra re-audit R09). Exactly this many is complete.
-const WORK_ITEMS_FIRST = 25;
+// The persisted query allows first: 25 at most, so 24 are listed.
+const WORK_ITEMS_FIRST = 24;
 const PEOPLE_FIRST = 10;
 const TEAMS_FIRST = 5;
 
