@@ -24,12 +24,12 @@ Use one tool unless the question needs more. Pass a short subject, such as "sess
 1. Pass the plan's own words as `plan`. List the technical choices it makes as `subjects`, separated by commas, for example "session storage, payment provider".
 2. Report each finding by its `verdict`:
    - `conflicts`: the plan follows a decision that was replaced. Say what it assumes, what stands now, and when that changed.
-   - `contested`: current decisions contradict each other. Show both sides and their owners. Don't pick one.
+   - `contested`: current decisions contradict each other. Show both sides and their owners. Don't pick one. Say that anyone who can open both sources can settle it under Review in Lore's Decision Map.
    - `agrees`: one short line.
    - `no-current-decision`: say that nothing current is recorded.
 3. If a finding has `atRisk` items, always list every one with its link. That work may rest on the old decision.
    If the `explanation` says Lore couldn't check all linked work, or names what was not checked, repeat that sentence. Never say nothing is at risk when it does.
-4. If there are no findings, say that no recorded decision matched. That is not the same as approval.
+4. If there are no findings, say "I couldn't establish whether this plan follows a recorded decision." Lore may know the subject and still hold back, for example on a negation, a comparison or a choice between options. It is never approval.
 
 ## Explain how a decision changed
 

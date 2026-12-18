@@ -33,8 +33,11 @@ To have this happen without asking, add this to your project's `CLAUDE.md`:
 ```
 Before you plan or build anything that makes a technical choice, check it with
 Lore's check-conflicts tool. If it conflicts or is contested, stop and show
-me the current decision with its link.
+me the current decision with its link. If it finds nothing, say Lore couldn't
+establish whether the plan follows a recorded decision; that is not approval.
 ```
+
+When `check-conflicts` finds nothing, its reply carries a `note` saying so. No finding means Lore couldn't tell, not that the plan is fine.
 
 ## Tools
 

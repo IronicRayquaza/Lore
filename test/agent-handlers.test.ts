@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { actions } from '../src/agent/actions';
-import { checkConflicts, draftPageUpdate, getCurrentDecision, getDecisionHistory } from '../src/agent/handlers';
+import { NO_FINDING_NOTE, checkConflicts, draftPageUpdate, getCurrentDecision, getDecisionHistory } from '../src/agent/handlers';
 import demoSite from '../src/agent/mock/demo-site.json';
 import { createSeedLedger } from '../src/agent/mock/seed-ledger';
 import { pageAriFrom } from '../src/agent/page-ref';
@@ -85,6 +85,22 @@ describe('check-conflicts', () => {
   it('shows both sides of a contradiction', async () => {
     const reply = await checkConflicts({ plan: 'Set the API rate limit to 600.' });
     expect(reply).toMatchObject({ findings: [{ verdict: 'contested', current: { length: 2 } }] });
+  });
+
+  // Re-audit R04: no finding is not approval, and the reply says so.
+  it.each([
+    'Do not switch session storage to Redis.',
+    'Use Redis or DynamoDB for session storage.',
+    'Use Redis for caching. Use DynamoDB for session storage.',
+  ])('says Lore could not tell for "%s"', async (plan) => {
+    const reply = await checkConflicts({ plan });
+    expect(reply).toMatchObject({ findings: [] });
+    expect('note' in reply && reply.note).toContain(NO_FINDING_NOTE);
+  });
+
+  it('adds no such note when there is a finding', async () => {
+    const reply = await checkConflicts({ plan: 'Set the API rate limit to 600.' });
+    expect('note' in reply && reply.note).not.toContain("couldn't establish");
   });
 
   it.each([[undefined], [{}], [{ plan: '' }], [{ plan: 'x'.repeat(20001) }], [{ plan: 'x', subjects: 'a,'.repeat(21) }]])(

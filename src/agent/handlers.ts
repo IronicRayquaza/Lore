@@ -22,6 +22,16 @@ const SAMPLE_NOTE = 'Sample data: say so in the answer. The real ledger is not c
 type Failure = { error: string };
 type Reply<T> = (T & { note?: string }) | Failure;
 
+/**
+ * No finding means Lore couldn't tell, not that the plan is fine: it may know
+ * the subject and still abstain on a negation, a comparison or alternatives
+ * (re-audit R04). Said in the reply, so every agent gets it, Rovo or MCP.
+ */
+export const NO_FINDING_NOTE =
+  "Say: I couldn't establish whether this plan follows a recorded decision. This is not approval; don't say the plan is fine.";
+
+const joinNotes = (...notes: (string | undefined)[]) => notes.filter(Boolean).join(' ') || undefined;
+
 const SUBJECT_HELP = 'Give a subject of 1 to 200 characters, for example "session storage".';
 
 async function answer<T extends object>(name: string, run: () => Promise<T>): Promise<Reply<T>> {
@@ -53,7 +63,9 @@ export async function checkConflicts(payload: unknown): Promise<Reply<CheckConfl
   if (!input.success) {
     return { error: 'Give the plan as text of 1 to 20,000 characters, and at most 20 subjects separated by commas.' };
   }
-  return answer('check-conflicts', () => actions.checkConflicts(input.data));
+  const reply = await answer('check-conflicts', () => actions.checkConflicts(input.data));
+  if ('error' in reply || reply.findings.length > 0) return reply;
+  return { ...reply, note: joinNotes(NO_FINDING_NOTE, reply.note) };
 }
 
 export interface PageUpdate {
