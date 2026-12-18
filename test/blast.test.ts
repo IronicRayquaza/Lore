@@ -109,12 +109,12 @@ describe('blast radius', () => {
 
     const team = (i: number) => ({ node: { __typename: 'AtlassianTeam', id: `ari:cloud:identity::team/t${i}`, displayName: `T${i}`, profileUrl: null } });
     const busy = (n: number) => ({ atlassianUserInTeams: { edges: Array.from({ length: n }, (_, i) => team(i)) } });
-    const teams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(6) }), pageWorkItemsKey: 'k', log: () => {} });
+    const teams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(11) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(teams.limits).toEqual(['a page owner may be in more teams than listed']);
-    expect(teams.items.filter((i) => i.relation === "owner's team")).toHaveLength(5);
-    // The demo's owner is in exactly 5 teams: complete, no warning.
-    const five = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(5) }), pageWorkItemsKey: 'k', log: () => {} });
-    expect(five).toMatchObject({ incomplete: false, failed: false });
+    expect(teams.items.filter((i) => i.relation === "owner's team")).toHaveLength(10);
+    // Exactly 10 teams is complete, no warning.
+    const tenTeams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(10) }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(tenTeams).toMatchObject({ incomplete: false, failed: false });
 
     const fine = await blastRadius(decision([pageSource]), { graph: fakeGraph(), pageWorkItemsKey: 'k', log: () => {} });
     expect(fine).toMatchObject({ incomplete: false, failed: false });

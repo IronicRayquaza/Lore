@@ -37,7 +37,7 @@ const MAX_TEAMS_FOR = 3;
 // The persisted query allows first: 25 at most, so 24 are listed.
 const WORK_ITEMS_FIRST = 24;
 const PEOPLE_FIRST = 10;
-const TEAMS_FIRST = 5;
+const TEAMS_FIRST = 10;
 
 export type GraphRequest = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
