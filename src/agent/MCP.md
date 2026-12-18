@@ -8,9 +8,7 @@ You need to be a site or organization admin, and Rovo must be on for the site.
 
 1. Install Lore on the site.
 2. Go to [admin.atlassian.com](https://admin.atlassian.com) and choose your organization.
-3. Open **Apps > Sites > your site > Connected apps**.
-4. Find Lore and choose **View app details**.
-5. Under **Tools**, turn on all four tools.
+3. Open **Apps > Sites > your site**. In the **Site settings** menu, open **Connected apps > Lore > View app details**, and under **Tools** turn on **Expose tools to MCP-compatible apps**.
 
 Access is off by default. **Reinstalling the app turns it off again.**
 
