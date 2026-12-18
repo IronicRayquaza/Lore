@@ -82,7 +82,17 @@ describe('decision map', () => {
     const spy = vi.spyOn(actions, 'getBlastRadius').mockResolvedValueOnce({
       decisionId: 'session-postgres', items: [], cachedAt: null, incomplete: true,
     });
-    expect(await getAtRisk('session-postgres')).toEqual({ items: [], incomplete: true });
+    expect(await getAtRisk('session-postgres')).toEqual({ items: [], incomplete: true, cachedAt: null });
+    spy.mockRestore();
+  });
+
+  // Re-audit R09, §05: a last good result reused during an outage keeps its time.
+  it('passes on when reused linked work was saved', async () => {
+    const at = '2026-12-17T10:00:00.000Z';
+    const spy = vi.spyOn(actions, 'getBlastRadius').mockResolvedValueOnce({
+      decisionId: 'session-postgres', items: [], cachedAt: at, incomplete: true,
+    });
+    expect(await getAtRisk('session-postgres')).toEqual({ items: [], incomplete: true, cachedAt: at });
     spy.mockRestore();
   });
 

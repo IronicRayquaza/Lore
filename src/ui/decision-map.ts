@@ -76,8 +76,8 @@ export async function getSubjectTimeline(
 }
 
 export async function getAtRisk(decisionId: string): Promise<AtRisk> {
-  const { items, incomplete } = await actions.getBlastRadius({ decisionId });
-  return { items, incomplete };
+  const { items, incomplete, cachedAt } = await actions.getBlastRadius({ decisionId });
+  return { items, incomplete, cachedAt };
 }
 
 const SubjectPayload = z.object({ subject: z.string().trim().min(1).max(255) });

@@ -15,6 +15,43 @@ const KINDS: [AtRiskItem['kind'], string][] = [
   ['team', 'Teams'],
 ];
 
+/** "18 Dec, 14:05" in the viewer's time zone. */
+const asOf = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/**
+ * How much of the linked work was checked (re-audit R09, §05). "Incomplete"
+ * can mean the Teamwork Graph failed, wasn't asked on this site, or had more
+ * than Lore lists, so the wording holds for all three and never reads as
+ * "nothing at risk".
+ */
+export const Coverage = ({ data, refresh }: { data: AtRisk; refresh: () => void }) => {
+  if (data.cachedAt) {
+    return (
+      <SectionMessage appearance="warning" title={`Linked work as of ${asOf(data.cachedAt)}`}>
+        <p>The Teamwork Graph didn't answer just now, so this is the last list Lore got. It may be out of date or missing items.</p>
+        <Button onClick={refresh}>Try again</Button>
+      </SectionMessage>
+    );
+  }
+  if (data.incomplete) {
+    return (
+      <SectionMessage
+        appearance="warning"
+        title={data.items.length === 0 ? "Lore couldn't check the linked work" : 'There may be more linked work'}
+      >
+        <p>
+          {data.items.length === 0
+            ? 'Work that relies on this decision may exist even though none is listed.'
+            : 'Lore couldn\'t check all of it, so this list may be missing items.'}
+        </p>
+        <Button onClick={refresh}>Try again</Button>
+      </SectionMessage>
+    );
+  }
+  return data.items.length === 0 ? <p>No linked work found.</p> : null;
+};
+
 export const AtRiskPanel = ({ subject, item, sample }: { subject: string; item: TimelineItem; sample: boolean }) => {
   const remote = useRemote<AtRisk>('getAtRisk', { decisionId: item.decision.id });
   return (
@@ -33,15 +70,7 @@ export const AtRiskPanel = ({ subject, item, sample }: { subject: string; item: 
       )}
       {remote.status === 'loading' && <Loading label="Loading work at risk" />}
       {remote.status === 'failed' && <Failed what="work at risk" retry={remote.retry} />}
-      {remote.status === 'ready' && remote.data.incomplete && (
-        <SectionMessage
-          appearance="warning"
-          title={remote.data.items.length === 0 ? "Couldn't check linked work right now" : "Some linked work couldn't be checked"}
-        >
-          <Button onClick={remote.refresh}>Try again</Button>
-        </SectionMessage>
-      )}
-      {remote.status === 'ready' && !remote.data.incomplete && remote.data.items.length === 0 && <p>No linked work found.</p>}
+      {remote.status === 'ready' && <Coverage data={remote.data} refresh={remote.refresh} />}
       {remote.status === 'ready' &&
         KINDS.map(([kind, label]) => {
           const found = remote.data.items.filter((i) => i.kind === kind);

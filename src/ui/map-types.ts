@@ -70,8 +70,13 @@ export interface PageUpdate {
 
 export interface AtRisk {
   items: AtRiskItem[];
-  /** True when a Teamwork Graph lookup still failed after retries, so items may be missing. */
+  /**
+   * True when items may be missing: a Teamwork Graph lookup failed, wasn't
+   * made (no query key on this site), or came back full (re-audit R09).
+   */
   incomplete: boolean;
+  /** When the items were saved, if they are a last good result reused during an outage. */
+  cachedAt: string | null;
 }
 
 /** Why the demo can't be loaded: the names are taken, or the person may not create them. */
