@@ -117,6 +117,23 @@ describe('real action layer', () => {
       // Each subject is judged on its own sentences.
       ['Use Redis for caching. Keep sessions in Postgres.', ['conflicts']],
       ['Add a footer to the settings page.', []],
+      // Re-audit (17 Dec): a negation before "to" still governs the target,
+      // a choice offered as one of several alternatives picks nothing, and a
+      // sentence with its own purpose ("for caching") doesn't lend its choice
+      // to a neighbour about sessions.
+      ['Do not switch session storage to Redis.', []],
+      ["Don't move our session storage over to Redis.", []],
+      ['We will never migrate sessions into Postgres.', []],
+      ['Use Redis or DynamoDB for session storage.', []],
+      ['Use either Redis or Postgres for the session store.', []],
+      ['Use DynamoDB, Redis or Postgres for session storage.', []],
+      ['Use Redis for caching. Use DynamoDB for session storage.', []],
+      ['Session storage needs a decision. Use Redis for caching.', []],
+      // Still read as before.
+      ['Sign-in needs sessions. We will use Redis.', ['agrees']],
+      ['Sign-in needs sessions. We will use Redis for it.', ['agrees']],
+      ['Stop using Postgres and move session storage to Redis.', ['agrees']],
+      ['Use Redis for session storage or caching.', ['agrees']],
     ];
     for (const [plan, expected] of matrix) expect(await verdicts(plan), plan).toEqual(expected);
     // With and without subject hints.
@@ -151,6 +168,13 @@ describe('real action layer', () => {
     expect(use('The ADR says "keep sessions in Postgres" and we follow it.', 'Postgres')).toBe('unsure');
     expect(use('Previously sessions lived in Postgres.', 'Postgres')).toBe('unsure');
     expect(use('Postgres vs Redis for sessions.', 'Postgres')).toBe('unsure');
+    expect(use('Do not switch session storage to Redis.', 'Redis')).toBe('leaves');
+    expect(use('Without moving sessions to Redis, we ship.', 'Redis')).toBe('leaves');
+    expect(use('Replace Postgres with Redis.', 'Redis')).toBe('uses');
+    expect(use('Use Redis or DynamoDB for sessions.', 'Redis')).toBe('unsure');
+    expect(use('Use Redis or DynamoDB for sessions.', 'DynamoDB')).toBe('unsure');
+    expect(use('Use DynamoDB, Redis or Postgres.', 'DynamoDB')).toBe('unsure');
+    expect(use('Use Redis for sessions or caching.', 'Redis')).toBe('uses');
   });
 
   it('checkConflicts never agrees because of a proposal alone (R04)', async () => {

@@ -23,6 +23,15 @@ const TARGET = /\b(?:with|to|into|onto|by)\b/gi;
 const CLAUSE = /[,;:()]|\s+(?:but|whereas)\s+|\s[-–—]\s/g;
 /** How far back from a choice to look for words like "not" or "used to". */
 const LOOKBACK_WORDS = 6;
+/**
+ * Plain negation. Unlike "replace" or "stop", it governs the whole move, so
+ * it still applies across "to": "do not switch sessions to Redis".
+ */
+const NEGATION = /\b(?:not|never|no longer|without)\b|n['’]t\b/i;
+/** A choice offered as one of several: "Redis or DynamoDB", "either Redis or". */
+const ALTERNATIVE_BEFORE = /\b(?:or|nor|either|and\/or)\s*$/i;
+/** "Redis or DynamoDB", "DynamoDB, Redis or Postgres"; "Redis, not Postgres or X" is a choice. */
+const ALTERNATIVE_AFTER = /^\s*(?:,(?!\s*(?:not|never)\b)\s*[^,.;:!?]{1,40}?)*,?\s*(?:or|nor|and\/or)\b/i;
 
 function clauseAround(sentence: string, start: number, end: number): { before: string; after: string } {
   let from = 0;
@@ -44,6 +53,8 @@ function insideQuotes(sentence: string, start: number): boolean {
 /** How the sentence uses the choice word found at [start, end). */
 export function readUse(sentence: string, start: number, end: number): Use {
   if (UNDECIDED.test(sentence) || insideQuotes(sentence, start)) return 'unsure';
+  // One of several alternatives picks nothing (re-audit R04).
+  if (ALTERNATIVE_BEFORE.test(sentence.slice(0, start)) || ALTERNATIVE_AFTER.test(sentence.slice(end))) return 'unsure';
   const { before, after } = clauseAround(sentence, start, end);
   const near = before.trim().split(/\s+/).slice(-LOOKBACK_WORDS).join(' ');
   if (HISTORY.test(near)) return 'unsure';
@@ -52,6 +63,14 @@ export function readUse(sentence: string, start: number, end: number): Use {
   const targets = [...near.matchAll(TARGET)];
   const own = targets.length ? near.slice((targets.at(-1)!.index ?? 0) + targets.at(-1)![0].length) : near;
   if (LEAVING.test(own)) return 'leaves';
+  // A negation of the move itself still reaches its target: "do not switch
+  // session storage to Redis". An "and" starts a new move: "do not use
+  // Postgres and move to Redis".
+  const clauseTargets = [...before.matchAll(TARGET)];
+  if (clauseTargets.length) {
+    const move = before.slice(0, clauseTargets.at(-1)!.index ?? 0).split(/\s+and\s+/i).at(-1)!;
+    if (NEGATION.test(move)) return 'leaves';
+  }
   // "from Redis back to Postgres", "from Postgres to Redis": the start of a move.
   if (/\bfrom(?:\s+the)?\s*$/i.test(own) && /\b(?:to|into|onto)\b/i.test(after)) return 'leaves';
   if (LEFT_AFTER.test(after)) return 'leaves';

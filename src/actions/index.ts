@@ -145,6 +145,14 @@ interface Evidence {
 }
 
 /**
+ * A sentence that says what its choice is for ("Use Redis for caching") is
+ * about that purpose, so it never lends its choice to a neighbour about the
+ * subject (re-audit R04). "for it", "for now" and the like don't count.
+ */
+const OWN_PURPOSE =
+  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
+
+/**
  * Only sentences about the subject count, so "Use Redis for caching" says
  * nothing about sessions. A sentence that picks a choice without naming the
  * subject counts when the sentence next to it names the subject and picks
@@ -168,7 +176,7 @@ function readPlan(
     (s, i) =>
       hintOnly ||
       about[i] ||
-      [i - 1, i + 1].some((j) => about[j] === true && !picks(sentences[j]!)),
+      (!OWN_PURPOSE.test(s) && [i - 1, i + 1].some((j) => about[j] === true && !picks(sentences[j]!))),
   );
 
   const evidence: Evidence = { used: new Map(), naming: sentences.find((_, i) => about[i]) };
