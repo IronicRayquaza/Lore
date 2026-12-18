@@ -150,4 +150,22 @@ describe('processJob', () => {
     const subject = await repo.findSubjectByAlias('session storage');
     expect((await repo.timeline(subject!.id)).decisions).toHaveLength(2);
   });
+
+  // Astra re-audit R07: controls that must never become decisions. The model is
+  // stubbed to answer "none", as the prompt asks; what the live model does on
+  // them is not measured here (that needs real, billed calls).
+  it.each([
+    ['proposal', 'Proposal: should we move sessions to Redis? Please vote by Friday before we decide.'],
+    ['hypothetical', 'If traffic ever doubles we could consider moving sessions to Redis, but nothing is decided yet.'],
+    ['quotation', 'The vendor blog says "we use Redis for all session storage" and recommends it to everyone.'],
+    ['negation', 'We have not decided on a session store yet; Redis is not chosen and neither is Postgres.'],
+  ])('stores nothing for a %s when extraction finds no decision', async (_kind, text) => {
+    const { repo, deps } = setup({ doc: { ...doc, text } });
+    deps.extract.mockResolvedValueOnce({ decisions: [], dropped: [], tokens: 300 });
+    const outcome = await processJob({ sourceAri: ARI, version: null }, deps);
+    expect(['done', 'skipped']).toContain(outcome.status);
+    if (outcome.status === 'done') expect(outcome.decisionIds).toEqual([]);
+    expect(await repo.listSubjects()).toEqual([]);
+    expect((await repo.exportAll()).decisions).toEqual([]);
+  });
 });
