@@ -280,7 +280,7 @@ export default function HowItWorks() {
                         <a href="https://admin.atlassian.com" className="link">
                           admin.atlassian.com
                         </a>{' '}
-                        and choose your organization. Open Apps, then Sites, then your site, then Connected apps. Find
+                        and choose your organization. Open Apps, then Sites, then your site. In the Site settings menu, open Connected apps. Find
                         Lore and choose View app details. Under Tools, turn on Expose tools to MCP-compatible apps.
                       </p>
                       <p>Rovo must be on for the site. If you reinstall the app, turn this on again.</p>
