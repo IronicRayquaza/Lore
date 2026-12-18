@@ -30,8 +30,15 @@ async function uncheckedOf(aris: string[], revisionsOf: LoadRevisions): Promise<
   return aris.filter((ari) => revisions.get(ari)?.outcome === 'unverified').length;
 }
 
-/** Fills the badge under the page title. Runs on every page view. */
-export async function bylineProperties(
+/**
+ * Fills the badge under the page title. Runs on every page view. Forge calls it
+ * with (payload, context), so it takes one argument: the context must never
+ * reach the revisions loader.
+ */
+export const bylineProperties = (payload: ContentContext): Promise<Partial<Badge>> => badgeProperties(payload);
+
+/** The badge for a page, with the page versions loader swappable for tests. */
+export async function badgeProperties(
   payload: ContentContext,
   revisionsOf: LoadRevisions = loadRevisions,
 ): Promise<Partial<Badge>> {

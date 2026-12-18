@@ -3,7 +3,7 @@ import { Decision, Edge, Subject } from '../packages/schema';
 import demoSite from '../src/agent/mock/demo-site.json';
 import { createSeedLedger } from '../src/agent/mock/seed-ledger';
 import { badgeFor, longDate, ownerOf } from '../src/ui/format';
-import { bylineProperties, getPageDecisions, pageAriOf, resolver } from '../src/ui/handlers';
+import { badgeProperties, bylineProperties, getPageDecisions, pageAriOf, resolver } from '../src/ui/handlers';
 
 const items = demoSite.items as Record<string, { type: string; id: string }>;
 const onPage = (id: string, type = 'page', cloudId = demoSite.cloudId) => ({
@@ -49,6 +49,8 @@ describe('badge', () => {
     ['noise-status', 'No decisions'],
   ])('%s shows "%s"', async (item, title) => {
     expect(await bylineProperties(seeded(item))).toMatchObject({ title });
+    // Forge passes its context as a second argument; it must not replace the loader.
+    expect(await (bylineProperties as (...a: unknown[]) => Promise<unknown>)(seeded(item), { installContext: 'x' })).toMatchObject({ title });
   });
 
   // Re-audit R05: a page Lore couldn't check at its latest version says so,
@@ -56,12 +58,12 @@ describe('badge', () => {
   it('says when Lore hasn\'t checked the latest version of the page', async () => {
     const unverified = async (aris: string[]) =>
       new Map(aris.map((ari) => [ari, { version: 9, outcome: 'unverified' as const, checkedVersion: 8 }]));
-    expect(await bylineProperties(seeded('frontend-react'), unverified)).toMatchObject({
+    expect(await badgeProperties(seeded('frontend-react'), unverified)).toMatchObject({
       title: 'Decision: Not checked yet',
     });
-    expect(await bylineProperties(seeded('noise-status'), unverified)).toMatchObject({ title: 'Decision: Not checked yet' });
-    expect(await bylineProperties(seeded('session-postgres'), unverified)).toMatchObject({ title: 'Decision: Superseded' });
-    expect(await bylineProperties(seeded('rate-100'), unverified)).toMatchObject({ title: 'Decision: Contested' });
+    expect(await badgeProperties(seeded('noise-status'), unverified)).toMatchObject({ title: 'Decision: Not checked yet' });
+    expect(await badgeProperties(seeded('session-postgres'), unverified)).toMatchObject({ title: 'Decision: Superseded' });
+    expect(await badgeProperties(seeded('rate-100'), unverified)).toMatchObject({ title: 'Decision: Contested' });
     expect((await getPageDecisions(seeded('frontend-react'), unverified)).unverified).toBe(true);
     expect((await getPageDecisions(seeded('frontend-react'))).unverified).toBe(false);
   });
