@@ -104,14 +104,35 @@ describe('blast radius', () => {
     expect(people.incomplete).toBe(true);
     expect(people.limits).toEqual(['there may be more page owners or contributors than listed', 'teams are checked for the first 3 page owners only']);
     expect(people.items.filter((i) => i.relation === 'page owner')).toHaveLength(10);
+    // Teams checked for only 3 of 10 owners: named, but not incomplete (the
+    // owners themselves are all listed).
     const ten = await blastRadius(decision([pageSource]), { graph: fakeGraph({ people: crowd(10) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(ten.limits).toEqual(['teams are checked for the first 3 page owners only']);
+    expect(ten.incomplete).toBe(false);
 
+    // An owner in more teams than listed (kfqm's Session store, 18 Dec): the
+    // linked work and people are all there, so it is not incomplete.
     const team = (i: number) => ({ node: { __typename: 'AtlassianTeam', id: `ari:cloud:identity::team/t${i}`, displayName: `T${i}`, profileUrl: null } });
     const busy = (n: number) => ({ atlassianUserInTeams: { edges: Array.from({ length: n }, (_, i) => team(i)) } });
     const teams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(11) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(teams.limits).toEqual(['a page owner may be in more teams than listed']);
+    expect(teams).toMatchObject({ incomplete: false, failed: false });
     expect(teams.items.filter((i) => i.relation === "owner's team")).toHaveLength(10);
+    // A team lookup that fails is still an outage: incomplete.
+    const teamsDown = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: new Error('HTTP 403') }), pageWorkItemsKey: 'k', log: () => {} });
+    expect(teamsDown).toMatchObject({ incomplete: true, failed: true });
+    // The overall 25-item cut dropping only teams (3 owners x 10 teams): not incomplete.
+    const manyOwners = { owners: { edges: [user(1), user(2), user(3)] }, contributors: { edges: [] } };
+    let next = 0;
+    const perOwner = vi.fn<GraphRequest>(async (query) => {
+      if (query.includes('customQuery')) return workItems;
+      if (query.includes('confluencePageOwners')) return manyOwners;
+      return { atlassianUserInTeams: { edges: Array.from({ length: 10 }, () => team(next++)) } };
+    });
+    const overflow = await blastRadius(decision([pageSource]), { graph: perOwner, pageWorkItemsKey: 'k', log: () => {} });
+    expect(overflow.items).toHaveLength(25);
+    expect(overflow.items.filter((i) => i.kind === 'jira-issue')).toHaveLength(2);
+    expect(overflow).toMatchObject({ incomplete: false, limits: ["only the first 25 linked items are listed; the rest are owners' teams"] });
     // Exactly 10 teams is complete, no warning.
     const tenTeams = await blastRadius(decision([pageSource]), { graph: fakeGraph({ teams: busy(10) }), pageWorkItemsKey: 'k', log: () => {} });
     expect(tenTeams).toMatchObject({ incomplete: false, failed: false });

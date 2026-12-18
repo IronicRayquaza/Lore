@@ -210,7 +210,9 @@ export interface BlastResult {
   items: AtRiskItem[];
   /**
    * True when the items may not be all the linked work: a lookup failed after
-   * its retries, or something wasn't looked at (see limits). The Map only
+   * its retries, or linked Jira work or people weren't all looked at (see
+   * limits). A cut list of owners' teams is named in limits but doesn't set
+   * this: on the Map it would read as missed linked work. The Map only
    * gets this flag, so a skipped lookup must never read as "nothing linked"
    * (Astra re-audit R09).
    */
@@ -242,6 +244,12 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
   let failed = false;
   /** Lookups that came back full, so may have been cut (one line each). */
   const cut = new Set<string>();
+  /**
+   * Team lists cut short: named in limits, but not incomplete. A team is two
+   * hops out (the page owner's team); a long team list must not read as
+   * "Lore missed linked work" on the Map, which only gets the flag.
+   */
+  const teamCut = new Set<string>();
   const full = (connection: unknown, size: number) => arr(obj(connection)['edges']).length > size;
   let cachedAt: string | null = null;
   const saves: Promise<void>[] = [];
@@ -338,12 +346,12 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
     });
     found.push(...pagePeople);
     const owners = pagePeople.filter((p) => p.relation === 'page owner');
-    if (owners.length > MAX_TEAMS_FOR) cut.add(`teams are checked for the first ${MAX_TEAMS_FOR} page owners only`);
+    if (owners.length > MAX_TEAMS_FOR) teamCut.add(`teams are checked for the first ${MAX_TEAMS_FOR} page owners only`);
     for (const owner of owners.slice(0, MAX_TEAMS_FOR)) {
       found.push(
         ...(await live('owner teams', async () => {
           const data = await graph(USER_TEAMS, { userId: owner.ari });
-          if (full(obj(data)['atlassianUserInTeams'], TEAMS_FIRST)) cut.add('a page owner may be in more teams than listed');
+          if (full(obj(data)['atlassianUserInTeams'], TEAMS_FIRST)) teamCut.add('a page owner may be in more teams than listed');
           return teams(data).slice(0, TEAMS_FIRST);
         })),
       );
@@ -358,13 +366,23 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
 
   const seen = new Set<string>();
   const unique = found.filter((i) => !seen.has(i.ari) && seen.add(i.ari));
+  // Work items come first, then people, then teams, so the overall cut drops
+  // teams before anything else. A cut that drops only teams is a team cut.
+  const dropped = unique.slice(MAX_ITEMS);
+  if (dropped.length && dropped.every((i) => i.relation === "owner's team")) {
+    teamCut.add(`only the first ${MAX_ITEMS} linked items are listed; the rest are owners' teams`);
+  }
   const limits: string[] = [];
   const hasPage = decision.sources.some((s) => parseSourceAri(s.ari)?.kind === 'confluence-page');
   if (hasPage && !key) limits.push('linked Jira work items are not checked on this site');
   limits.push(...cut);
-  if (unique.length > MAX_ITEMS) limits.push(`only the first ${MAX_ITEMS} linked items are listed`);
+  if (dropped.length && !dropped.every((i) => i.relation === "owner's team")) {
+    limits.push(`only the first ${MAX_ITEMS} linked items are listed`);
+  }
   // Anything not looked at makes the result incomplete too: the Map gets only
   // this flag, and must never say "no linked work" for a lookup it skipped.
+  // A cut team list is named but doesn't count (see teamCut).
   const incomplete = failed || limits.length > 0;
+  limits.push(...teamCut);
   return { items: unique.slice(0, MAX_ITEMS), incomplete, failed, cachedAt, ...(limits.length ? { limits } : {}) };
 }
