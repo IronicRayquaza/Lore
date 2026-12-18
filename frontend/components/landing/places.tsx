@@ -88,7 +88,7 @@ function Tile({
 /** One plain frame for every real screen, so they read as one set. */
 function Frame({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-[12px] border border-lilac-deep bg-white">
+    <div className="overflow-hidden rounded-2xl drop-shadow-[0px_4px_14px_#00000015] bg-white">
       {children}
     </div>
   );
