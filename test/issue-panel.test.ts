@@ -41,6 +41,16 @@ describe('issue panel', () => {
     expect(result).toMatchObject({ madeHere: [], linksChecked: true, sample: true });
   });
 
+  // Re-audit R05: a linked page Lore couldn't check at its latest version is counted.
+  it('counts linked pages whose latest version Lore couldn\'t check', async () => {
+    linkedFrom('rpc-grpc', 'rpc-rest');
+    expect((await getIssueDecisions(onIssue('pricing-client'))).uncheckedPages).toBe(0);
+    linkedFrom('rpc-grpc', 'rpc-rest');
+    const oneUnverified = async (aris: string[]) =>
+      new Map([[aris[0]!, { version: 3, outcome: 'unverified' as const, checkedVersion: 2 }]]);
+    expect((await getIssueDecisions(onIssue('pricing-client'), oneUnverified)).uncheckedPages).toBe(1);
+  });
+
   it('puts stale decisions first when several pages mention the issue', async () => {
     linkedFrom('rpc-grpc', 'rpc-rest');
     const { reliesOn } = await getIssueDecisions(onIssue('pricing-client'));

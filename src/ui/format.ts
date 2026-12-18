@@ -16,6 +16,11 @@ export interface ShownDecision {
 
 export interface PageDecisions {
   items: ShownDecision[];
+  /**
+   * True when Lore couldn't read or check the page's latest version, so what
+   * it says now may differ and nothing from it shows as current (re-audit R05).
+   */
+  unverified: boolean;
   /** True while the data is the sample ledger, not the real one. */
   sample: boolean;
 }
@@ -28,6 +33,8 @@ export interface IssueDecisions {
   madeHere: ShownDecision[];
   /** False when the linked pages couldn't be read, so reliesOn may be incomplete. */
   linksChecked: boolean;
+  /** Linked pages whose latest version Lore couldn't check (re-audit R05). */
+  uncheckedPages: number;
   sample: boolean;
 }
 
@@ -80,8 +87,20 @@ const NO_DECISIONS: Badge = {
   icon: GREY,
 };
 
-export function badgeFor(states: DecisionState[]): Badge {
+const UNVERIFIED: Badge = {
+  title: 'Decision: Not checked yet',
+  tooltip: "Lore hasn't checked the latest version of this page yet",
+  icon: GREY,
+};
+
+/**
+ * The most urgent state on the page. A page whose latest version Lore
+ * couldn't check says so, unless it already warns about a replaced or
+ * disputed decision (re-audit R05).
+ */
+export function badgeFor(states: DecisionState[], unverified = false): Badge {
   const top = URGENCY.find((s) => states.includes(s));
+  if (unverified && top !== 'superseded' && top !== 'contested') return UNVERIFIED;
   return top ? BADGES[top] : NO_DECISIONS;
 }
 

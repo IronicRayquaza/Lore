@@ -9,7 +9,7 @@ import { defineDecisionMap } from './decision-map';
 import { defineDemo } from './demo';
 import { badgeFor, byUrgency, type Badge, type IssueDecisions, type PageDecisions, type ShownDecision } from './format';
 import { linkedPageIds } from './linked-pages';
-import { defineReview } from './review';
+import { defineReview, loadRevisions, type LoadRevisions } from './review';
 
 /** The parts of the Forge payload and context that identify the page. */
 interface ContentContext {
@@ -24,12 +24,28 @@ export function pageAriOf(context: ContentContext): string | null {
   return pageAri(context.cloudId, content.id);
 }
 
+/** How many of the pages Lore couldn't check at their latest version (re-audit R05). */
+async function uncheckedOf(aris: string[], revisionsOf: LoadRevisions): Promise<number> {
+  const revisions = await revisionsOf(aris);
+  return aris.filter((ari) => revisions.get(ari)?.outcome === 'unverified').length;
+}
+
 /** Fills the badge under the page title. Runs on every page view. */
-export async function bylineProperties(payload: ContentContext): Promise<Partial<Badge>> {
+export async function bylineProperties(
+  payload: ContentContext,
+  revisionsOf: LoadRevisions = loadRevisions,
+): Promise<Partial<Badge>> {
   try {
     const ari = pageAriOf(payload);
-    const items = ari ? (await actions.getDecisionsForContent({ ari })).items : [];
-    return badgeFor(items.map((i) => i.state));
+    if (!ari) return badgeFor([]);
+    const [{ items }, unchecked] = await Promise.all([
+      actions.getDecisionsForContent({ ari }),
+      uncheckedOf([ari], revisionsOf),
+    ]);
+    return badgeFor(
+      items.map((i) => i.state),
+      unchecked > 0,
+    );
   } catch (error) {
     // An empty reply keeps the neutral title from the manifest.
     console.error('byline: badge failed', error);
@@ -63,9 +79,14 @@ async function decisionsIn(ari: string): Promise<ShownDecision[]> {
 }
 
 /** Everything the popover shows for one page. */
-export async function getPageDecisions(context: ContentContext): Promise<PageDecisions> {
+export async function getPageDecisions(
+  context: ContentContext,
+  revisionsOf: LoadRevisions = loadRevisions,
+): Promise<PageDecisions> {
   const ari = pageAriOf(context);
-  return { items: ari ? await decisionsIn(ari) : [], sample: SAMPLE };
+  if (!ari) return { items: [], unverified: false, sample: SAMPLE };
+  const [items, unchecked] = await Promise.all([decisionsIn(ari), uncheckedOf([ari], revisionsOf)]);
+  return { items, unverified: unchecked > 0, sample: SAMPLE };
 }
 
 interface IssueContext {
@@ -75,7 +96,10 @@ interface IssueContext {
 }
 
 /** Everything the Jira panel shows for one issue. */
-export async function getIssueDecisions(context: IssueContext): Promise<IssueDecisions> {
+export async function getIssueDecisions(
+  context: IssueContext,
+  revisionsOf: LoadRevisions = loadRevisions,
+): Promise<IssueDecisions> {
   const { cloudId, siteUrl } = context;
   const issueId = context.extension?.issue?.id;
   if (!cloudId || !issueId) throw new Error('issue panel: no issue in the Forge context');
@@ -88,14 +112,17 @@ export async function getIssueDecisions(context: IssueContext): Promise<IssueDec
       return null;
     }),
   ]);
-  const perPage = await Promise.all(
-    (links ?? []).map((id) => decisionsIn(pageAri(cloudId, id))),
-  );
+  const pages = (links ?? []).map((id) => pageAri(cloudId, id));
+  const [perPage, uncheckedPages] = await Promise.all([
+    Promise.all(pages.map((ari) => decisionsIn(ari))),
+    uncheckedOf(pages, revisionsOf),
+  ]);
   return {
     // One decision can be found on several pages.
     reliesOn: [...new Map(perPage.flat().map((d) => [d.decision.id, d])).values()].sort(byUrgency),
     madeHere,
     linksChecked: links !== null,
+    uncheckedPages,
     sample: SAMPLE,
   };
 }

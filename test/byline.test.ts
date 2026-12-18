@@ -51,6 +51,21 @@ describe('badge', () => {
     expect(await bylineProperties(seeded(item))).toMatchObject({ title });
   });
 
+  // Re-audit R05: a page Lore couldn't check at its latest version says so,
+  // unless it already warns about a replaced or disputed decision.
+  it('says when Lore hasn\'t checked the latest version of the page', async () => {
+    const unverified = async (aris: string[]) =>
+      new Map(aris.map((ari) => [ari, { version: 9, outcome: 'unverified' as const, checkedVersion: 8 }]));
+    expect(await bylineProperties(seeded('frontend-react'), unverified)).toMatchObject({
+      title: 'Decision: Not checked yet',
+    });
+    expect(await bylineProperties(seeded('noise-status'), unverified)).toMatchObject({ title: 'Decision: Not checked yet' });
+    expect(await bylineProperties(seeded('session-postgres'), unverified)).toMatchObject({ title: 'Decision: Superseded' });
+    expect(await bylineProperties(seeded('rate-100'), unverified)).toMatchObject({ title: 'Decision: Contested' });
+    expect((await getPageDecisions(seeded('frontend-react'), unverified)).unverified).toBe(true);
+    expect((await getPageDecisions(seeded('frontend-react'))).unverified).toBe(false);
+  });
+
   it('covers every seeded page', () => {
     expect(Object.values(items).filter((i) => i.type === 'page')).toHaveLength(14);
   });

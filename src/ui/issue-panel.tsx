@@ -20,12 +20,21 @@ const Group = ({ title, lead, items }: { title: string; lead: string; items: Sho
 const App = () => {
   const { data, failed, retry } = useDecisions<IssueDecisions>('getIssueDecisions');
   if (!data) return failed ? <LoadFailed retry={retry} /> : <LoadingDecisions />;
-  const { reliesOn, madeHere, linksChecked, sample } = data;
+  const { reliesOn, madeHere, linksChecked, uncheckedPages, sample } = data;
   return (
     <Stack space="space.300">
       {!linksChecked && (
         <SectionMessage appearance="warning" title="Couldn't check linked pages">
           <Text>Decisions on Confluence pages that mention this work item may be missing.</Text>
+        </SectionMessage>
+      )}
+      {uncheckedPages > 0 && (
+        <SectionMessage appearance="information" title="Lore hasn't checked the latest version of a linked page yet">
+          <Text>
+            {uncheckedPages === 1
+              ? 'Until it does, nothing from that page shows as current.'
+              : `${uncheckedPages} linked pages: until Lore checks them, nothing from them shows as current.`}
+          </Text>
         </SectionMessage>
       )}
       {linksChecked && reliesOn.length + madeHere.length === 0 && (
