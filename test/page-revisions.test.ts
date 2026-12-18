@@ -41,7 +41,8 @@ const found = (...decisions: ExtractedDecision[]): ExtractionResult => ({ decisi
 
 async function setup() {
   let clock = Date.parse('2026-12-12T00:00:00Z');
-  const repo = new LedgerRepo({ db: createSqliteExecutor(), now: () => (clock += 1000) });
+  const db = createSqliteExecutor();
+  const repo = new LedgerRepo({ db, now: () => (clock += 1000) });
   const fetchSource = vi.fn<(ari: string) => Promise<SourceDocument | null>>();
   const extract = vi.fn<(doc: SourceDocument, known: string[]) => Promise<ExtractionResult>>();
   const deps = { repo, budget: fakeBudget(), fetchSource, extract };
@@ -70,7 +71,7 @@ async function setup() {
     validFrom: '2026-11-20T00:00:00.000Z',
     source: { ari: COMMENT, containerAri: ISSUE, kind: 'jira-comment', version: null, url: 'https://x/browse/L-3', title: 'L-3' },
   });
-  return { repo, actions, ingest, view, sessions, redis, extract };
+  return { db, repo, actions, ingest, view, sessions, redis, extract };
 }
 
 /** Closes the page's Postgres decision the way reconcile would after "Redis replaces Postgres". */
@@ -80,6 +81,41 @@ async function supersede(repo: LedgerRepo, olderId: string, newer: { id: string;
 }
 
 describe('page revisions (re-audit R05)', () => {
+  it('leaves the page unverified and retries if saving the checked version failed', async () => {
+    const { ingest, repo, view } = await setup();
+    await ingest(1, pageDoc(1), found(decided('release schedule', 'Weekly', '2026-09-01')));
+    vi.spyOn(repo, 'recordPageRevision').mockRejectedValueOnce(new Error('SQL timeout'));
+    expect((await ingest(2, pageDoc(2), found())).status).toBe('failed');
+    expect(await view()).toEqual([]);
+    expect((await ingest(2, pageDoc(2), found())).status).toBe('done');
+  });
+  it.each([1, null])('defers v2 when the API returns version %s and retries the same job', async (version) => {
+    const { repo, ingest, view, extract } = await setup();
+    const release = found(decided('release schedule', 'Weekly releases', '2026-09-01'));
+    await ingest(1, pageDoc(1), release);
+    expect((await ingest(2, { ...pageDoc(1), version })).status).toBe('deferred');
+    expect(extract).toHaveBeenCalledOnce();
+    expect(await repo.pageRevision(PAGE)).toMatchObject({ version: 2, outcome: 'unverified', checkedVersion: 1 });
+    expect(await view()).toEqual([]);
+    expect((await ingest(2, pageDoc(2), release)).status).toBe('done');
+    expect(await view()).toEqual(['release schedule: Weekly releases (current)']);
+  });
+
+  it('never offers a stale draft or certifies a page on a revision read failure', async () => {
+    const { db, repo, ingest, actions, redis, view } = await setup();
+    await ingest(1, pageDoc(1), found(decided('session storage', 'Postgres', '2026-09-14'), decided('release schedule', 'Weekly', '2026-10-02')));
+    const pg = (await repo.decisionsForContent(PAGE)).find((d) => d.choice === 'Postgres')!;
+    await supersede(repo, pg.id, redis);
+    await ingest(2, pageDoc(2), found());
+    const select = db.select.bind(db);
+    vi.spyOn(db, 'select').mockImplementation(async (sql, args) => {
+      if (sql.includes('FROM page_revisions')) throw new Error('revision read failed');
+      return select(sql, args);
+    });
+    await expect(actions.draftPageUpdate({ decisionId: redis.id, pageAri: PAGE, post: false })).rejects.toThrow();
+    await expect(view()).rejects.toThrow('revision read failed');
+  });
+
   it('follows the latest version through correction, failures, an empty version and a reversal', async () => {
     const { repo, ingest, view, redis, sessions } = await setup();
 

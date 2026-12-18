@@ -8,6 +8,9 @@ import { allowAll, type CanView } from '../src/actions/visibility';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
 import { applyLabels } from '../src/resolve/supersede';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
+import { createMockActions } from '../src/agent/mock';
+import { createSeedLedger } from '../src/agent/mock/seed-ledger';
+import { checkPlan } from '../frontend/lib/ledger';
 
 const PAGE = 'ari:cloud:confluence:c1:page/1';
 const ISSUE = 'ari:cloud:jira:c1:issue/10';
@@ -51,6 +54,35 @@ async function ledger() {
 }
 
 describe('real action layer', () => {
+  it.each([
+    ['Redis must not be used for session storage.', null],
+    ['Session storage: Redis is forbidden.', null],
+    ['Avoid switching session storage to Redis.', null],
+    ['Use Redis for caching and DynamoDB for session storage.', null],
+    ['Should we use Redis for session storage and DynamoDB for caching?', null],
+    ['Do not use DynamoDB for caching and Redis for session storage.', null],
+    ['Use DynamoDB for session storage and Redis for caching.', null],
+    ['Use Redis for caching.', null],
+    ['Keep session storage in Postgres. Use Redis for session storage.', 'conflicts'],
+    ['Use Redis for caching and Postgres for sessions.', 'conflicts'],
+    ['Use Postgres for caching and Redis for sessions.', 'agrees'],
+    ['Move session storage from Redis back to Postgres.', 'conflicts'],
+    ['Move user sessions from Postgres to Redis.', 'agrees'],
+    ['Use Redis or DynamoDB for session storage.', null],
+    ['Do not switch session storage to Redis.', null],
+    ['Use Redis for caching. Use DynamoDB for session storage.', null],
+  ] as const)('checks the same plan across the app, seeded sample and playground: %s', async (plan, verdict) => {
+    const { actions } = await ledger();
+    for (const layer of [actions, createMockActions({ ledger: createSeedLedger() })]) {
+      for (const subjects of [undefined, ['session storage']]) {
+        const result = await layer.checkConflicts({ plan, subjects });
+        expect.soft(result.findings.map((f) => f.verdict)).toEqual(verdict ? [verdict] : []);
+      }
+    }
+    const site = checkPlan(plan).find((f) => f.subject === 'session storage');
+    expect(site?.verdict ?? 'related').toBe(verdict === 'agrees' ? 'fits' : verdict === 'conflicts' ? 'replaced' : 'related');
+  });
+
   it('getCurrentDecision finds subjects by alias or near name', async () => {
     const { actions, ids } = await ledger();
     const out = await actions.getCurrentDecision({ subject: 'Session stores' });
@@ -941,5 +973,116 @@ describe('accountable reviews (Astra R02, policy D5: record and guard)', () => {
     expect((await repo.getDecision(hidden.id))?.validTo).toBeNull();
     expect((await repo.getDecision(open.id))?.status).toBe('proposed');
     expect(reviewLog.entries).toEqual([]);
+  });
+});
+
+describe('Decision Map review recovery', () => {
+  async function fixture(relation: 'CONTRADICTS' | 'SUPERSEDES') {
+    const { review } = await import('../src/ui/review');
+    const { repo, ids } = await ledger();
+    const deps = { ...reviewing(), canView: allowAll, blast: async () => ({ items: [], incomplete: false }) };
+    const older = relation === 'CONTRADICTS' ? ids.r100 : ids.redis;
+    const proposal = relation === 'CONTRADICTS' ? ids.r600 : await repo.insertDecision({
+      subjectId: ids.sessions.id, choice: 'DynamoDB', rationale: 'r', quote: 'We use DynamoDB.', ownerAri: null,
+      confidence: 0.62, status: 'proposed', validFrom: '2026-12-10T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    if (relation === 'SUPERSEDES') {
+      await applyLabels(repo, proposal, [older], [{ existingId: older.id, relation, confidence: 0.99 }]);
+    }
+    // Each click gets a fresh action layer, just like a new resolver invocation.
+    const confirm = () => review(proposal.id, 'confirm', createLedgerActions(repo, deps), async () => new Map());
+    const timeline = () => repo.timeline(proposal.subjectId);
+    const original = await timeline();
+    const retryAndUndo = async () => {
+      await expect(confirm()).resolves.toMatchObject({ verdict: 'confirm', decision: { id: proposal.id, status: 'confirmed' } });
+      expect((await repo.current(proposal.subjectId)).map((d) => d.id)).toEqual([proposal.id]);
+      expect((await repo.getDecision(older.id))?.validTo).toBe(proposal.validFrom);
+      expect(await confirm()).toBeNull();
+      expect(deps.reviewLog.entries).toHaveLength(1);
+      expect(deps.reviewLog.entries[0]).toMatchObject({
+        reviewer: deps.reviewer, decisionId: proposal.id, verdict: 'confirm',
+        before: expect.arrayContaining([
+          { id: proposal.id, status: 'proposed', validTo: null },
+          { id: older.id, status: 'confirmed', validTo: null },
+        ]),
+      });
+      await undoReviews(repo, deps.reviewLog);
+      expect(await timeline()).toEqual(original);
+    };
+    return { repo, ...deps, confirm, retryAndUndo, timeline, original, ids, proposal, layer: createLedgerActions(repo, deps) };
+  }
+
+  it('never tells the Map a busy dispute was confirmed', async () => {
+    const { confirm, reviewLock, reviewLog, timeline, original } = await fixture('CONTRADICTS');
+    vi.spyOn(reviewLock, 'acquire').mockResolvedValueOnce(null);
+    await expect(confirm()).rejects.toThrow(/busy|in progress|try again/i);
+    expect(await timeline()).toEqual(original);
+    expect(reviewLog.entries).toEqual([]);
+  });
+
+  it.each(['SUPERSEDES', 'CONTRADICTS'] as const)('retries an interrupted %s from the Map and undoes the entire review', async (relation) => {
+    const { repo, confirm, retryAndUndo } = await fixture(relation);
+    vi.spyOn(repo, 'closeValidity').mockRejectedValueOnce(new Error('connection reset'));
+    await expect(confirm()).rejects.toThrow('connection reset');
+    await retryAndUndo();
+  });
+
+  it('recovers a failed log write from the Map and keeps the original undo snapshot', async () => {
+    const { reviewLog, confirm, retryAndUndo } = await fixture('CONTRADICTS');
+    vi.spyOn(reviewLog, 'append').mockRejectedValueOnce(new Error('kvs down'));
+    await expect(confirm()).rejects.toThrow('kvs down');
+    await retryAndUndo();
+  });
+
+  it('offers only the original verdict after a reload, even if the edge was already written', async () => {
+    const { getReviewQueue } = await import('../src/ui/review');
+    const { repo, layer, proposal, confirm, retryAndUndo, reviewLog } = await fixture('CONTRADICTS');
+    const insert = repo.addEdge.bind(repo);
+    vi.spyOn(repo, 'addEdge').mockImplementationOnce(async (input, id) => {
+      await insert(input, id);
+      throw new Error('lost reply');
+    });
+    await expect(confirm()).rejects.toThrow('lost reply');
+    expect((await getReviewQueue(layer)).entries).toMatchObject([{ decision: { id: proposal.id }, resume: 'confirm' }]);
+    await expect(layer.reviewDecision({ decisionId: proposal.id, verdict: 'reject' })).rejects.toThrow();
+    expect(reviewLog.entries).toHaveLength(0);
+    await retryAndUndo();
+  });
+
+  it('does not begin changing the ledger when the snapshot cannot be saved', async () => {
+    const { confirm, timeline, original, reviewLog } = await fixture('CONTRADICTS');
+    vi.spyOn(reviewLog, 'begin').mockRejectedValueOnce(new Error('storage down'));
+    await expect(confirm()).rejects.toThrow('storage down');
+    expect(await timeline()).toEqual(original);
+  });
+
+  it('keeps the original dispute locked after closing the rival, and rechecks access on retry', async () => {
+    const { getReviewQueue } = await import('../src/ui/review');
+    const { repo, ids, confirm, reviewLock, reviewLog, retryAndUndo } = await fixture('CONTRADICTS');
+    vi.spyOn(reviewLog, 'append').mockRejectedValueOnce(new Error('try later'));
+    await expect(confirm()).rejects.toThrow('try later');
+    const key = [ids.r100.id, ids.r600.id].sort().join(':');
+    const token = await reviewLock.acquire(key);
+    await expect(confirm()).rejects.toThrow(/in progress/);
+    await reviewLock.release(key, token!);
+    const restricted = createLedgerActions(repo, { reviewLock, reviewLog, reviewer: 'other', canView: async () => false });
+    expect((await getReviewQueue(restricted)).entries).toEqual([]);
+    await expect(restricted.reviewDecision({ decisionId: ids.r600.id, verdict: 'confirm' })).rejects.toThrow();
+    expect(reviewLog.entries).toEqual([]);
+    await retryAndUndo();
+  });
+
+  it('hides a pending recovery from someone who lost access to the predecessor', async () => {
+    const { getReviewQueue } = await import('../src/ui/review');
+    const { repo, confirm, proposal, reviewLog, reviewLock, retryAndUndo } = await fixture('SUPERSEDES');
+    vi.spyOn(reviewLog, 'append').mockRejectedValueOnce(new Error('try later'));
+    await expect(confirm()).rejects.toThrow('try later');
+    const restricted = createLedgerActions(repo, { reviewLock, reviewLog, reviewer: 'other', canView: async (ari) => ari !== COMMENT });
+    const queue = await getReviewQueue(restricted);
+    expect(queue.entries.some((e) => e.decision.id === proposal.id)).toBe(false);
+    await expect(restricted.reviewDecision({ decisionId: proposal.id, verdict: 'confirm' })).rejects.toThrow(/not visible/);
+    expect(reviewLog.entries).toHaveLength(0);
+    await retryAndUndo();
   });
 });

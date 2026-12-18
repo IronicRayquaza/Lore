@@ -3,7 +3,7 @@ import { createMockActions, MOCK_IDS as ID, pageAri } from '../src/agent/mock';
 import { MOCK_LEDGER, type MockLedger } from '../src/agent/mock/fixtures';
 import { getSubjectTimeline } from '../src/ui/decision-map';
 import { sentence } from '../src/ui/format';
-import { getReviewQueue, review, updatePage } from '../src/ui/review';
+import { getReviewQueue, review, stalePagesOf, updatePage } from '../src/ui/review';
 
 /** The mock ledger, with an unsure replacement: 30-day logs may replace an older page. */
 function withUnsureReplacement(): MockLedger {
@@ -89,6 +89,21 @@ describe('review', () => {
 });
 
 describe('page update', () => {
+  it('offers a single draft for a page with multiple superseded citations', () => {
+    const history = structuredClone(MOCK_LEDGER);
+    const pg = history.decisions.find((d) => d.id === ID.postgresSessions)!;
+    pg.sources.push({ ...pg.sources[0], version: 2 });
+    expect(stalePagesOf(pg, history)).toHaveLength(1);
+  });
+
+  it('does not offer a correction for a rejected proposal', async () => {
+    const ledger = structuredClone(MOCK_LEDGER);
+    const proposal = ledger.decisions.find((d) => d.id === ID.rateLimit600)!;
+    proposal.sources = ledger.decisions.find((d) => d.id === ID.postgresSessions)!.sources;
+    const result = await review(ID.rateLimit100, 'confirm', createMockActions({ ledger }));
+    expect(result?.dropped[0]?.stalePages).toEqual([]);
+  });
+
   const stale = { subject: 'session storage', decisionId: ID.postgresSessions, pageAri: pageAri(1001) };
 
   it('drafts from the decision that stands, and posts only when asked', async () => {

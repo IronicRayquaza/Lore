@@ -1,5 +1,5 @@
-import raw from '@/data/ledger.json';
-import { mentionsAny, usedWords } from './plan-reading';
+import raw from '../data/ledger.json';
+import { mentionsAny, statementsAbout, usedWords } from './plan-reading';
 
 export type State = 'current' | 'superseded' | 'contested' | 'review' | 'rejected';
 export type Relation = 'new' | 'supersedes' | 'refines' | 'reaffirms' | 'contradicts';
@@ -134,7 +134,7 @@ export function matches(subject: Subject, query: string) {
 /** Whole words only, so "rest" doesn't match "restart". */
 function mentions(text: string, phrase: string) {
   const escaped = phrase.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(text);
 }
 
 export interface Finding {
@@ -146,14 +146,6 @@ export interface Finding {
 }
 
 const URGENCY = { replaced: 0, disagree: 1, related: 2, fits: 3 };
-
-/**
- * A sentence that says what its choice is for ("Use Redis for caching") is
- * about that purpose, so it never lends its choice to a neighbour. Same
- * pattern as the real plan check.
- */
-const OWN_PURPOSE =
-  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
 
 const spellings = (w: string) => [w, `${w}s`];
 
@@ -174,23 +166,18 @@ export function checkPlan(plan: string, choices: Choices = {}): Finding[] {
       // Words that name the subject itself, not one of its choices.
       const naming = (WORDS[s.name] ?? []).filter((w) => !choiceWords.has(w));
       const picks = (x: string) => s.decisions.some((d) => mentionsAny(x, d.keywords, spellings));
-      const about = sentences.map((x) => naming.some((w) => mentions(x, w)));
-      // A plan found only by a choice's name ("Switch to Adyen") is read whole.
-      const own = about.some(Boolean)
-        ? sentences.filter(
-            (x, i) =>
-              about[i] ||
-              (!OWN_PURPOSE.test(x) && [i - 1, i + 1].some((j) => about[j] === true && !picks(sentences[j]!))),
-          )
-        : sentences;
+      const own = statementsAbout(sentences, (x) => naming.some((w) => mentions(x, w)), picks);
       const follows = (d: Shown) => own.some((x) => usedWords(x, d.keywords, spellings).length > 0);
       const main = s.decisions.filter(isMain);
       const now = main.filter((d) => d.state === 'current' || d.state === 'contested');
       const found = { subject: s.name, old: null, now, tickets: [] };
       if (s.contested) return { ...found, verdict: 'disagree' };
-      if (now.some(follows)) return { ...found, verdict: 'fits' };
-      const old = main.find((d) => d.state === 'superseded' && follows(d));
-      return old ? { ...found, verdict: 'replaced', old, tickets: old.links } : { ...found, verdict: 'related' };
+      const currentKeys = new Set(now.flatMap((d) => d.keywords));
+      const old = main.find((d) => d.state === 'superseded' && own.some((x) =>
+        usedWords(x, d.keywords, spellings).some((w) => !currentKeys.has(w)),
+      ));
+      if (old) return { ...found, verdict: 'replaced', old, tickets: old.links };
+      return { ...found, verdict: now.some(follows) ? 'fits' : 'related' };
     })
     .sort((a, b) => URGENCY[a.verdict] - URGENCY[b.verdict]);
 }

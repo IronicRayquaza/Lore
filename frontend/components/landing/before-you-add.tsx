@@ -4,7 +4,7 @@ import { SectionHead } from '../section-head';
 const FACTS = [
   [
     'It starts with what your team writes next',
-    'Lore reads pages and comments that are written or edited after you install it. It doesn’t read older pages until someone edits them, so the Decision Map is empty at first.',
+    'Lore reads new and edited Confluence pages and new Jira comments after you install it. It doesn’t read older pages until someone edits them, so the Decision Map is empty at first.',
   ],
   [
     'It runs on Atlassian’s platform',

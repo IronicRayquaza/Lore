@@ -166,7 +166,7 @@ const NEGATION =
 /** Words that make a statement conditional. */
 const CONDITION = /\b(?:unless|except|until|if|provided|only|once|when)\b/;
 /** Words that make the quoted part conditional when they follow it. */
-const CONDITION_AFTER = /^\s*,?\s*(?:unless|except|until|if|provided|as long as|only if|only when)\b/;
+const CONDITION_AFTER = /^\s*,?\s*(?:but\s+)?(?:unless|except|until|if|provided|as long as|only|when)\b/;
 
 /**
  * The quote as the source writes it, or null when the source doesn't say it.
@@ -191,7 +191,9 @@ export function quoteFromText(quote: string, text: string): string | null {
 
   // Try each place the first piece appears: the first may follow a "not".
   for (let start = source.indexOf(pieces[0]!); start >= 0; start = source.indexOf(pieces[0]!, start + 1)) {
-    const lead = sentenceBefore(start).trim().split(/\s+/).slice(-3).join(' ');
+    const prefix = sentenceBefore(start);
+    if (CONDITION.test(prefix)) continue;
+    const lead = prefix.trim().split(/\s+/).slice(-3).join(' ');
     if (NEGATION.test(lead.replace(/\bno\b(?! longer)/g, ''))) continue; // "no doubt we use" still says it
     const spans: [number, number][] = [[start, start + pieces[0]!.length]];
     let ok = true;

@@ -16,7 +16,7 @@ import {
   type Subject,
 } from '../../../packages/schema';
 import { MOCK_LEDGER, type MockLedger } from './fixtures';
-import { mentionsAny, usedWords } from '../../actions/plan-reading';
+import { mentionsAny, statementsAbout, usedWords } from '../../actions/plan-reading';
 
 export { MOCK_IDS, issueAri, pageAri } from './fixtures';
 
@@ -36,13 +36,6 @@ function mentions(text: string, phrase: string): boolean {
   const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
 }
-
-/**
- * A sentence that says what its choice is for ("Use Redis for caching") is
- * about that purpose. Same pattern as OWN_PURPOSE in src/actions/index.ts.
- */
-const OWN_PURPOSE =
-  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
 
 /** Validates an output against the contract; the parse also returns a copy. */
 function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
@@ -136,22 +129,11 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
   const picksAny = (sentence: string, subjectId: string) =>
     onSubject(subjectId).some((d) => mentionsAny(sentence.toLowerCase(), ledger.keywords[d.id] ?? [], (w) => [w]));
 
-  /**
-   * The sentences that speak about a subject, chosen as the real plan check
-   * does (re-audit R04): those naming it, plus a neighbour that picks a choice
-   * without naming it ("Sign-in needs sessions. We will use Redis."), unless
-   * that neighbour says what its choice is for ("Use Redis for caching.") or
-   * the naming sentence already picks one. A plan found only through a hint
-   * is read whole.
-   */
   function sentencesAbout(sentences: string[], subject: Subject): string[] {
-    const about = sentences.map((s) => subject.aliases.some((a) => mentions(s.toLowerCase(), a)));
-    if (!about.some(Boolean)) return sentences;
-    return sentences.filter(
-      (s, i) =>
-        about[i] ||
-        (!OWN_PURPOSE.test(s) &&
-          [i - 1, i + 1].some((j) => about[j] === true && !picksAny(sentences[j]!, subject.id))),
+    return statementsAbout(
+      sentences,
+      (s) => subject.aliases.some((a) => mentions(s.toLowerCase(), a)),
+      (s) => picksAny(s, subject.id),
     );
   }
 
@@ -188,9 +170,10 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
         const own = sentencesAbout(sentences, subject);
         const followed = (d: Decision) => own.some((s) => follows(s, d));
         const match = current.find((d) => d.status === 'confirmed' && followed(d));
-        const stale = current.some(followed)
-          ? undefined
-          : onSubject(subject.id).find((d) => d.validTo !== null && followed(d));
+        const currentKeys = new Set(current.flatMap((d) => ledger.keywords[d.id] ?? []));
+        const stale = onSubject(subject.id).find((d) => d.validTo !== null && own.some((s) =>
+          usedWords(s, ledger.keywords[d.id] ?? [], (w) => [w]).some((w) => !currentKeys.has(w)),
+        ));
         const excerpt =
           (stale && own.find((s) => follows(s, stale))) ??
           sentences.find((s) => subject.aliases.some((a) => mentions(s.toLowerCase(), a))) ??

@@ -59,8 +59,8 @@ export async function getDecisionHistory(payload: unknown): Promise<Reply<GetDec
     const history = await actions.getDecisionHistory(input.data);
     if (!history.subject || !history.decisions.some((d) => d.status === 'proposed')) return history;
     // The history lists every decision; only the engine knows what stands, so say it.
-    const { current } = await actions.getCurrentDecision({ subject: history.subject.canonicalName });
-    return { ...history, note: standsNote(current, history.decisions) };
+    const { current, contested } = await actions.getCurrentDecision({ subject: history.subject.canonicalName });
+    return { ...history, note: standsNote(current, history.decisions, contested) };
   });
 }
 
@@ -68,7 +68,11 @@ export async function getDecisionHistory(payload: unknown): Promise<Reply<GetDec
  * A decision still in review is part of the history but never what stands: an
  * answer that ends with it as "current" overstates it (found live on bjsa).
  */
-export function standsNote(current: Decision[], decisions: Decision[]): string {
+export function standsNote(current: Decision[], decisions: Decision[], contested = false): string {
+  if (contested) {
+    const sides = current.map((d) => `${d.status === 'proposed' ? 'Proposed' : 'Confirmed'} "${d.choice}"`);
+    return `Unresolved disagreement. ${sides.join('. ')}. Show both sides and say the dispute is waiting for review.`;
+  }
   const stands = current.length
     ? `What stands now: ${current.map((d) => `"${d.choice}"`).join(' and ')}.`
     : 'Nothing stands now.';

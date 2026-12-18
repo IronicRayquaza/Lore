@@ -503,10 +503,10 @@ export class LedgerRepo {
 
   // ---- Edges ----
 
-  async addEdge(input: NewEdge): Promise<Edge> {
+  async addEdge(input: NewEdge, id = this.newId()): Promise<Edge> {
     if (input.fromId === input.toId) throw new RangeError('an edge needs two different decisions');
     const edge: Edge = {
-      id: this.newId(),
+      id,
       fromId: input.fromId,
       toId: input.toId,
       type: input.type,
@@ -611,23 +611,17 @@ export class LedgerRepo {
   async pageRevisions(pageAris: string[]): Promise<Map<string, PageRevision>> {
     const unique = [...new Set(pageAris)];
     if (unique.length === 0) return new Map();
-    let rows: {
+    // A failed read must not look like a page with no revision history.
+    const rows = await this.db.select<{
       page_ari: string;
       version: number | string;
       outcome: PageRevisionOutcome;
       checked_version: number | string | null;
-    }[];
-    try {
-      rows = await this.db.select(
-        `SELECT page_ari, version, outcome, checked_version FROM page_revisions
-         WHERE page_ari IN (${placeholders(unique.length)})`,
-        unique,
-      );
-    } catch (error) {
-      // Before the migration that adds the table has run: no revisions yet.
-      console.warn('ledger: page revisions unavailable', error);
-      return new Map();
-    }
+    }>(
+      `SELECT page_ari, version, outcome, checked_version FROM page_revisions
+       WHERE page_ari IN (${placeholders(unique.length)})`,
+      unique,
+    );
     return new Map(
       rows.map((r) => [
         r.page_ari,

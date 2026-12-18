@@ -50,6 +50,14 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
       await revision('unverified');
       return await skip(repo, job, 'source not found or not readable');
     }
+    // Events can arrive before the API serves that version. Retry without
+    // paying to extract a stale copy or certifying it as the new revision.
+    if (doc.kind === 'confluence-page' && (doc.version === null || doc.version < (job.version ?? 0))) {
+      const reason = 'page version not available yet';
+      await revision('unverified');
+      await repo.finishJob(job.sourceAri, job.version, { state: 'deferred', error: reason });
+      return { status: 'deferred', reason };
+    }
     readVersion = doc.version ?? job.version;
     if (!mightContainDecision(doc.text)) {
       await revision('empty'); // read, and nothing on it reads like a decision
@@ -87,7 +95,10 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
     await repo.finishJob(job.sourceAri, job.version, { state: 'done', tokensUsed: spend.total });
     return { status: 'done', ...stored, tokens: spend.total };
   } catch (error) {
-    await revision('unverified');
+    // Keep the job retryable even if the revision table itself is unavailable.
+    await revision('unverified').catch((cause: unknown) => {
+      console.warn('ingest: could not mark page unverified', job.sourceAri, readVersion, cause);
+    });
     const message = error instanceof Error ? error.message : String(error);
     await repo.finishJob(job.sourceAri, job.version, {
       state: 'failed',
@@ -106,11 +117,7 @@ async function recordRevision(
   outcome: PageRevisionOutcome,
 ): Promise<void> {
   if (version === null || parseSourceAri(sourceAri)?.kind !== 'confluence-page') return;
-  // Never fails the job: until the hourly migration adds the table, a page
-  // just keeps its old view.
-  await repo.recordPageRevision(sourceAri, version, outcome).catch((error: unknown) => {
-    console.warn('ingest: could not record the page revision', sourceAri, version, outcome, error);
-  });
+  await repo.recordPageRevision(sourceAri, version, outcome);
 }
 
 async function skip(repo: LedgerRepo, job: IngestJob, reason: string): Promise<JobOutcome> {

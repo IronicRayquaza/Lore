@@ -217,6 +217,15 @@ describe('parseExtraction', () => {
     ).toBe('We use Redis … for sessions.');
   });
 
+  it.each([
+    'If security approves, we use Redis for sessions.',
+    'We use Redis for sessions only in tests.',
+    'We use Redis for sessions, but only on staging.',
+  ])('keeps the condition on "%s"', (source) => {
+    expect(quoteFromText('use Redis for sessions', source)).toBeNull();
+    expect(quoteFromText(source, source)).toBe(source);
+  });
+
   it('stores the source spelling, not the model copy (R06 re-audit)', () => {
     const text = { ...doc, text: 'We will store user sessions in “Postgres”.\nAsha Rao, 14 September 2026' };
     const { decisions } = parseExtraction({ decisions: [{ ...good, quote: 'we will STORE user sessions in postgres.' }] }, text);

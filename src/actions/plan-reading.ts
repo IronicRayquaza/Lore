@@ -27,7 +27,8 @@ const LOOKBACK_WORDS = 6;
  * Plain negation. Unlike "replace" or "stop", it governs the whole move, so
  * it still applies across "to": "do not switch sessions to Redis".
  */
-const NEGATION = /\b(?:not|never|no longer|without)\b|n['’]t\b/i;
+const NEGATION = /\b(?:not|never|no longer|without|avoid|avoiding)\b|n['’]t\b/i;
+const PROHIBITED = /^\s+(?:(?:must|should|can|may|will|shall|is|are|be)\s+)*(?:not|never|cannot|forbidden|prohibited|banned|disallowed|(?:must|should|can|wo|is|are)n['’]t)\b/i;
 /** A choice offered as one of several: "Redis or DynamoDB", "either Redis or". */
 const ALTERNATIVE_BEFORE = /\b(?:or|nor|either|and\/or)\s*$/i;
 /** "Redis or DynamoDB", "DynamoDB, Redis or Postgres"; "Redis, not Postgres or X" is a choice. */
@@ -73,7 +74,7 @@ export function readUse(sentence: string, start: number, end: number): Use {
   }
   // "from Redis back to Postgres", "from Postgres to Redis": the start of a move.
   if (/\bfrom(?:\s+the)?\s*$/i.test(own) && /\b(?:to|into|onto)\b/i.test(after)) return 'leaves';
-  if (LEFT_AFTER.test(after)) return 'leaves';
+  if (LEFT_AFTER.test(after) || PROHIBITED.test(after)) return 'leaves';
   return 'uses';
 }
 
@@ -94,4 +95,31 @@ export function usedWords(sentence: string, words: string[], spellings: (w: stri
 /** True when the sentence mentions any of the words, however it uses them. */
 export function mentionsAny(sentence: string, words: string[], spellings: (w: string) => string[]): boolean {
   return words.some((w) => spellings(w).some((form) => findWord(sentence, form).length > 0));
+}
+
+/** A purpose such as "for caching", excluding "for it", "for now", etc. */
+const PURPOSE =
+  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
+
+/** Keep separate instructions like "Redis for caching and X for sessions" apart.
+ * A hint can fill in a missing subject, but never override an explicit purpose. */
+export function statementsAbout(
+  sentences: string[],
+  namesSubject: (text: string) => boolean,
+  picksChoice: (text: string) => boolean,
+): string[] {
+  const statements = sentences.flatMap((s) => {
+    const parts = s.split(/\s+and\s+|;\s*/i);
+    if (parts.filter((p) => PURPOSE.test(p)).length < 2) return [s];
+    // Splitting can detach a question mark or a shared negation from one choice.
+    if (UNDECIDED.test(s) || NEGATION.test(s)) return [];
+    return parts;
+  });
+  const about = statements.map(namesSubject);
+  const implicit = !about.some(Boolean);
+  return statements.filter((s, i) => {
+    if (about[i]) return true;
+    if (PURPOSE.test(s)) return false;
+    return implicit || [i - 1, i + 1].some((j) => about[j] && !picksChoice(statements[j]!));
+  });
 }

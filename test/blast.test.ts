@@ -56,6 +56,14 @@ function fakeGraph(overrides: Partial<Record<'items' | 'people' | 'teams', unkno
 }
 
 describe('blast radius', () => {
+  it('looks up each page once even when the decision cites many revisions', async () => {
+    const graph = fakeGraph();
+    const sources = [1, 2, 3].map((version) => ({ ...pageSource, version }));
+    const result = await blastRadius(decision(sources), { graph, pageWorkItemsKey: 'k' });
+    expect(result.items).toHaveLength(5);
+    expect(graph).toHaveBeenCalledTimes(3); // issues, people, teams
+  });
+
   it('collects linked issues, owners, contributors and owner teams for a page, without duplicates', async () => {
     const graph = fakeGraph();
     const { items, incomplete } = await blastRadius(decision([pageSource]), { graph, pageWorkItemsKey: 'key-1', log: () => {} });
@@ -270,6 +278,8 @@ describe('blast radius', () => {
 
     it('ignores a malformed saved result', async () => {
       const bad: unknown[] = [
+        { at: '2026-12-16T15:26:00.000Z', items: [{ ari: ISSUE, kind: 'jira-issue', title: 'Missing fields' }] },
+        { at: '2026-12-16', items: [] },
         { at: '2026-12-16T15:26:00.000Z' }, // no items
         { at: 'not a date', items: [] },
         { at: '2026-12-20T00:00:00.000Z', items: [] }, // from the future

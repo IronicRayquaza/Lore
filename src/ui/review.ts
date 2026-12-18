@@ -4,11 +4,12 @@
 import type Resolver from '@forge/resolver';
 import { z } from 'zod';
 import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
-import { createLedgerActions, pageStates } from '../actions';
+import { createLedgerActions, pageStates, type MapReviewActions } from '../actions';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { SAMPLE, actions } from '../agent/actions';
 import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
 
+type ReviewLayer = PrecedentActions & Partial<MapReviewActions>;
 type History = { decisions: Decision[]; edges: Edge[] };
 
 /** The latest version Lore read of each page, by page ARI (re-audit R05). */
@@ -48,7 +49,7 @@ export function replacementOf(decision: Decision, { decisions, edges }: History)
 }
 
 /**
- * Confluence pages that still state a decision which no longer stands. A page
+ * Confluence pages that still state a superseded decision. A page
  * that was since corrected (it states a newer decision on the subject) is left
  * out, by the same rule as the page badge (Astra R05). So is a page whose
  * latest version Lore couldn't check: it may say something else now, and
@@ -56,7 +57,7 @@ export function replacementOf(decision: Decision, { decisions, edges }: History)
  */
 export function stalePagesOf(decision: Decision, history: History, revisions: Revisions = new Map()): StalePage[] {
   const standing = replacementOf(decision, history);
-  if (!standing) return [];
+  if (decision.validTo === null || decision.status === 'rejected' || standing?.status !== 'confirmed') return [];
   const upToDate = new Set(standing.sources.map((s) => s.ari));
   const onPage = (ari: string) =>
     history.decisions.filter(
@@ -66,15 +67,20 @@ export function stalePagesOf(decision: Decision, history: History, revisions: Re
     const page = pageStates(onPage(ari), ari, revisions.get(ari) ?? null);
     return !page.unverified && page.decisions.some((d) => d.id === decision.id);
   };
-  return decision.sources
-    .filter((s) => s.kind === 'confluence-page' && !upToDate.has(s.ari) && stillStated(s.ari))
+  const pages = new Map(decision.sources.filter((s) => s.kind === 'confluence-page').map((s) => [s.ari, s]));
+  return [...pages.values()]
+    .filter((s) => !upToDate.has(s.ari) && stillStated(s.ari))
     .map((s) => ({ ari: s.ari, title: s.title ?? 'Confluence page', url: s.url }));
 }
 
-export async function getReviewQueue(layer: PrecedentActions = actions): Promise<ReviewQueue> {
-  const { items } = await layer.listReviewQueue({ limit: 100 });
+export async function getReviewQueue(layer: ReviewLayer = actions): Promise<ReviewQueue> {
+  const [pending, { items }] = await Promise.all([
+    layer.unfinishedReviews?.() ?? [], layer.listReviewQueue({ limit: 100 }),
+  ]);
+  const resuming = new Set(pending.map((p) => p.subject.id));
   const queued = new Set<string>();
-  const waiting = items.filter(({ decision, conflictsWith }) => {
+  const waiting = items.filter(({ subject, decision, conflictsWith }) => {
+    if (resuming.has(subject.id)) return false;
     // When both sides of a contradiction wait, one entry settles both.
     if (conflictsWith && queued.has(conflictsWith.id)) return false;
     queued.add(decision.id);
@@ -89,22 +95,29 @@ export async function getReviewQueue(layer: PrecedentActions = actions): Promise
       return { ...base, replaces: decisions.filter((d) => isCurrent(d) && older.has(d.id)) };
     }),
   );
-  return { entries };
+  const interrupted = pending.map(({ subject, decision, verdict }) => ({
+    subject: subject.canonicalName, decision, resume: verdict, conflictsWith: null, replaces: [],
+  }));
+  return { entries: [...interrupted, ...entries] };
 }
 
 /** null when the decision is no longer waiting, for example because someone else reviewed it. */
 export async function review(
   decisionId: string,
   verdict: 'confirm' | 'reject',
-  layer: PrecedentActions = actions,
+  layer: ReviewLayer = actions,
   revisionsOf: LoadRevisions = loadRevisions,
 ): Promise<ReviewOutcome | null> {
   const { items } = await layer.listReviewQueue({ limit: 100 });
   const entry = items.find((i) => [i.decision.id, i.conflictsWith?.id].includes(decisionId));
-  if (!entry) return null;
-  const subject = entry.subject.canonicalName;
+  const pending = entry ? undefined : (await layer.unfinishedReviews?.())?.find((p) => p.decision.id === decisionId);
+  const subject = (entry ?? pending)?.subject.canonicalName;
+  if (!subject) return null;
   const before = await layer.getDecisionHistory({ subject });
-  const { decision } = await layer.reviewDecision({ decisionId, verdict });
+  const decision = layer.reviewForMap
+    ? await layer.reviewForMap({ decisionId, verdict })
+    : (await layer.reviewDecision({ decisionId, verdict })).decision;
+  if (!decision) return null;
   const after = await layer.getDecisionHistory({ subject });
 
   const stood = new Set(before.decisions.filter(isCurrent).map((d) => d.id));

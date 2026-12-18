@@ -43,6 +43,13 @@ describe('get-current-decision', () => {
 });
 
 describe('get-decision-history', () => {
+  it('labels the seeded rate-limit dispute without declaring both choices current', async () => {
+    const reply = await getDecisionHistory({ subject: 'public API rate limit' });
+    expect(reply).toMatchObject({ note: expect.stringMatching(/unresolved|contested/i) });
+    expect(reply).toMatchObject({ note: expect.stringMatching(/proposed[^.]*600/i) });
+    expect(reply).not.toMatchObject({ note: expect.stringContaining('What stands now') });
+  });
+
   it('returns every step, oldest first, and how they relate', async () => {
     const reply = await getDecisionHistory({ subject: 'release schedule' });
     expect(reply).toMatchObject({

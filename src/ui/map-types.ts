@@ -44,6 +44,8 @@ export interface StalePage {
 
 /** One decision waiting for a person (T23). */
 export interface ReviewEntry {
+  /** A partially saved review can only finish the original verdict. */
+  resume?: 'confirm' | 'reject';
   subject: string;
   decision: Decision;
   /** The other side of a contradiction; null when the engine was just unsure. */

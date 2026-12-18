@@ -19,6 +19,7 @@ export interface DecisionSnapshot {
 }
 
 export interface ReviewEntry {
+  subjectId?: string;
   at: number;
   decisionId: string;
   verdict: 'confirm' | 'reject';
@@ -32,7 +33,18 @@ export interface ReviewEntry {
   edgesAdded: string[];
 }
 
+/** One durable intent per subject. A retry uses the original actor, snapshots and edge ID. */
+export interface PendingReview extends ReviewEntry {
+  subjectId: string;
+  lockKey: string;
+  after: DecisionSnapshot[];
+  edgeTo: string | null;
+}
+
 export interface ReviewLog {
+  begin(entry: PendingReview): Promise<void>;
+  pending(subjectId: string): Promise<PendingReview | undefined>;
+  unfinished(): Promise<PendingReview[]>;
   append(entry: ReviewEntry): Promise<void>;
   /** Oldest first. */
   all(): Promise<ReviewEntry[]>;
@@ -42,16 +54,17 @@ export interface ReviewLog {
 /** Before R02 the whole log was one array under this key; still read and cleared. */
 const LEGACY_KEY = 'review:log';
 const ENTRY_PREFIX = 'review:entry:';
+const PENDING_PREFIX = 'review:pending:';
 
 const entryKey = (e: ReviewEntry) => `${ENTRY_PREFIX}${String(e.at).padStart(15, '0')}:${e.decisionId}`;
 
-async function entryKeys(): Promise<{ key: string; value: ReviewEntry }[]> {
-  const found: { key: string; value: ReviewEntry }[] = [];
+async function entryKeys<T extends ReviewEntry = ReviewEntry>(prefix = ENTRY_PREFIX): Promise<{ key: string; value: T }[]> {
+  const found: { key: string; value: T }[] = [];
   let cursor: string | undefined;
   do {
-    let query = kvs.query().where('key', WhereConditions.beginsWith(ENTRY_PREFIX)).limit(100);
+    let query = kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100);
     if (cursor) query = query.cursor(cursor);
-    const page = await query.getMany<ReviewEntry>();
+    const page = await query.getMany<T>();
     found.push(...page.results);
     cursor = page.nextCursor;
   } while (cursor);
@@ -59,26 +72,47 @@ async function entryKeys(): Promise<{ key: string; value: ReviewEntry }[]> {
 }
 
 export const kvsReviewLog: ReviewLog = {
-  append: (entry) => kvs.set(entryKey(entry), entry),
+  begin: (entry) => kvs.set(PENDING_PREFIX + entry.subjectId, entry, { keyPolicy: 'FAIL_IF_EXISTS' }),
+  pending: (id) => kvs.get<PendingReview>(PENDING_PREFIX + id),
+  unfinished: async () => (await entryKeys<PendingReview>(PENDING_PREFIX)).map((r) => r.value),
+  async append(entry) {
+    await kvs.set(entryKey(entry), entry);
+    if (entry.subjectId) await kvs.delete(PENDING_PREFIX + entry.subjectId);
+  },
   async all() {
     const legacy = (await kvs.get<ReviewEntry[]>(LEGACY_KEY)) ?? [];
     const entries = (await entryKeys()).map((r) => r.value);
     return [...legacy, ...entries].sort((a, b) => a.at - b.at);
   },
   async clear() {
-    for (const { key } of await entryKeys()) await kvs.delete(key);
+    for (const prefix of [ENTRY_PREFIX, PENDING_PREFIX]) {
+      for (const { key } of await entryKeys(prefix)) await kvs.delete(key);
+    }
     await kvs.delete(LEGACY_KEY);
   },
 };
 
 /** In-memory log for tests. */
 export function memoryReviewLog(): ReviewLog & { entries: ReviewEntry[] } {
+  const pending = new Map<string, PendingReview>();
   const entries: ReviewEntry[] = [];
   return {
     entries,
-    append: async (e) => void entries.push(e),
+    async begin(entry) {
+      if (pending.has(entry.subjectId)) throw new Error('review already in progress');
+      pending.set(entry.subjectId, entry);
+    },
+    pending: async (id) => pending.get(id),
+    unfinished: async () => [...pending.values()],
+    async append(entry) {
+      if (!entries.some((e) => entryKey(e) === entryKey(entry))) entries.push(entry);
+      if (entry.subjectId) pending.delete(entry.subjectId);
+    },
     all: async () => [...entries],
-    clear: async () => void entries.splice(0),
+    async clear() {
+      entries.splice(0);
+      pending.clear();
+    },
   };
 }
 
@@ -148,7 +182,10 @@ export function memoryReviewLock(): ReviewLock & { held: Map<string, string> } {
 
 /** Undoes every logged review, newest first, then clears the log. */
 export async function undoReviews(repo: LedgerRepo, log: ReviewLog): Promise<{ undone: number }> {
-  const entries = await log.all();
+  // A crash after writing the entry but before clearing the intent leaves both.
+  const byKey = new Map((await log.all()).map((e) => [entryKey(e), e]));
+  for (const entry of await log.unfinished()) byKey.set(entryKey(entry), entry);
+  const entries = [...byKey.values()].sort((a, b) => a.at - b.at);
   for (const entry of [...entries].reverse()) {
     for (const edgeId of entry.edgesAdded) await repo.deleteEdge(edgeId);
     for (const snap of entry.before) {

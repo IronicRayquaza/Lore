@@ -36,7 +36,7 @@ const Side = ({ decision, children }: { decision: Decision; children?: React.Rea
   );
 };
 
-const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: ReviewOutcome | null) => void }) => {
+const Entry = ({ entry, onDone, refresh }: { entry: ReviewEntry; refresh: () => void; onDone: (outcome: ReviewOutcome | null) => void }) => {
   const { subject, decision, conflictsWith, replaces } = entry;
   /** The button that was pressed, as "decision verdict". */
   const [busy, setBusy] = useState<string | null>(null);
@@ -53,6 +53,7 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
       console.error('review failed', error);
       setFailed(true);
       setBusy(null);
+      refresh();
     }
   };
   const button = (d: Decision, verdict: Verdict, label: string, primary = false) => (
@@ -77,7 +78,14 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
           <State state={conflictsWith ? 'contested' : 'pending-review'} />
           <h2>{sentence(subject)}</h2>
         </div>
-        {conflictsWith ? (
+        {entry.resume ? (
+          <Side decision={decision}>
+            <p>The previous review was interrupted. Finish saving the original verdict.</p>
+            <div className="actions">
+              {button(decision, entry.resume, entry.resume === 'confirm' ? 'Finish confirming' : 'Finish rejecting', true)}
+            </div>
+          </Side>
+        ) : conflictsWith ? (
           <>
             <p className="relation">These contradict each other. Which one stands?</p>
             <div className="sides">
@@ -106,7 +114,7 @@ const Entry = ({ entry, onDone }: { entry: ReviewEntry; onDone: (outcome: Review
         )}
         {failed && (
           <p className="problem" role="alert">
-            Couldn&apos;t save your answer. Try again.
+            Couldn&apos;t verify that your answer was saved. Check the refreshed queue and try again.
           </p>
         )}
       </article>
@@ -199,7 +207,7 @@ export const Review = ({ queue, sample, onReviewed }: Props) => {
       {queue.status === 'ready' && entries.length === 0 && <p>Nothing is waiting for review.</p>}
       <ul className="queue">
         {entries.map((e) => (
-          <Entry key={e.decision.id} entry={e} onDone={(outcome) => done(e, outcome)} />
+          <Entry key={e.decision.id} entry={e} refresh={onReviewed} onDone={(outcome) => done(e, outcome)} />
         ))}
       </ul>
     </main>

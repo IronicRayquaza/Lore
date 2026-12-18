@@ -79,6 +79,9 @@ export const AtRiskPanel = ({ subject, item, sample }: { subject: string; item: 
               <h3>
                 {label} <span className="count">{found.length}</span>
               </h3>
+              {kind === 'team' && (
+                <p className="quiet">Lore checks up to 10 teams for each of the first 3 owners per page.</p>
+              )}
               <ul>
                 {found.map((i) => (
                   <li key={i.ari}>

@@ -1,8 +1,8 @@
 // M5 blast radius (Member A, T19): what may be wrong because a decision was
 // superseded. Read from the Teamwork Graph at request time, as the signed-in
 // user (the graph filters by their permissions; asUser only, so this must run
-// in a user's request, never in a queue or trigger). Not cached: results
-// differ per viewer.
+// in a user's request, never in a queue or trigger). Only linked issues can be
+// reused, after a fresh permission check for each issue.
 //
 // For each source of the superseded decision:
 //   Confluence page -> linked Jira work items (persisted Cypher query, key in
@@ -26,7 +26,7 @@
 import { createHash } from 'node:crypto';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
-import type { AtRiskItem, Decision } from '../../packages/schema';
+import { AtRiskItem, Timestamp, type Decision } from '../../packages/schema';
 import { parseSourceAri } from '../ingest/aris';
 
 const MAX_ITEMS = 25;
@@ -150,15 +150,12 @@ const ISSUE_ARI = /^ari:cloud:jira:[^:]+:issue\/(\d+)$/;
 function usableEntry(entry: unknown, nowMs: number): GraphCacheEntry | null {
   const e = obj(entry);
   const at = str(e['at']);
-  const taken = at ? Date.parse(at) : NaN;
+  if (!at || !Timestamp.safeParse(at).success) return null;
+  const taken = Date.parse(at);
   if (!Number.isFinite(taken) || taken > nowMs + FUTURE_SLACK_MS || nowMs - taken > CACHE_DAYS * 86_400_000) return null;
-  const items = e['items'];
-  if (!Array.isArray(items)) return null;
-  const ok = items.every((i) => {
-    const item = obj(i);
-    return item['kind'] === 'jira-issue' && ISSUE_ARI.test(str(item['ari']) ?? '') && typeof item['title'] === 'string';
-  });
-  return ok ? { at: at!, items: items as AtRiskItem[] } : null;
+  const items = AtRiskItem.array().safeParse(e['items']);
+  if (!items.success || items.data.some((i) => i.kind !== 'jira-issue' || !ISSUE_ARI.test(i.ari))) return null;
+  return { at, items: items.data };
 }
 
 /** Can the signed-in user open this Jira work item? Asks Jira, which works when the graph is down. */
@@ -308,6 +305,7 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
     return result.value;
   }
 
+  const pages = new Set<string>();
   for (const source of decision.sources) {
     const ref = parseSourceAri(source.ari);
     if (ref?.kind === 'jira-comment') {
@@ -321,7 +319,8 @@ export async function blastRadius(decision: Decision, deps: BlastDeps = {}): Pro
       });
       continue;
     }
-    if (ref?.kind !== 'confluence-page') continue;
+    if (ref?.kind !== 'confluence-page' || pages.has(source.ari)) continue;
+    pages.add(source.ari);
 
     if (key) {
       found.push(

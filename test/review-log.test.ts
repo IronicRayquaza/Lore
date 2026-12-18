@@ -49,6 +49,18 @@ const entry = (at: number, decisionId: string) => ({
 describe('review log and lock in Forge storage', () => {
   beforeEach(() => store.clear());
 
+  it('keeps the original pending review until the audit entry is saved', async () => {
+    const plan = { ...entry(1, 'a'), subjectId: 's', lockKey: 'a', after: [], edgeTo: null };
+    await kvsReviewLog.begin(plan);
+    await expect(kvsReviewLog.begin({ ...plan, reviewer: 'other' })).rejects.toThrow();
+    expect(await kvsReviewLog.pending('s')).toEqual(plan);
+    expect(await kvsReviewLog.unfinished()).toEqual([plan]);
+    await kvsReviewLog.append(plan);
+    await kvsReviewLog.append(plan);
+    expect(await kvsReviewLog.all()).toEqual([plan]);
+    expect(await kvsReviewLog.unfinished()).toEqual([]);
+  });
+
   it('keeps every entry when two reviews are saved at once', async () => {
     await Promise.all([kvsReviewLog.append(entry(2, 'b')), kvsReviewLog.append(entry(1, 'a'))]);
     expect((await kvsReviewLog.all()).map((e) => e.decisionId)).toEqual(['a', 'b']);

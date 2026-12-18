@@ -21,6 +21,7 @@ import {
   type DecisionState,
   type Edge,
   type PrecedentActions,
+  type ReviewDecisionInput,
   type Subject,
 } from '../../packages/schema';
 import { blastRadius, type BlastResult } from '../graph/blast';
@@ -28,8 +29,9 @@ import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
-import { mentionsAny, usedWords } from './plan-reading';
-import { kvsReviewLock, kvsReviewLog, type DecisionSnapshot, type ReviewLock, type ReviewLog } from './review-log';
+import { mentionsAny, statementsAbout, usedWords } from './plan-reading';
+import { kvsReviewLock, kvsReviewLog, type ReviewLock, type ReviewLog } from './review-log';
+import { disputeKey, finishReview, planReview } from './review-write';
 import { canSee, checkVisible, createUserCanView, seenAs, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
@@ -147,14 +149,6 @@ interface Evidence {
 }
 
 /**
- * A sentence that says what its choice is for ("Use Redis for caching") is
- * about that purpose, so it never lends its choice to a neighbour about the
- * subject (re-audit R04). "for it", "for now" and the like don't count.
- */
-const OWN_PURPOSE =
-  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
-
-/**
  * Only sentences about the subject count, so "Use Redis for caching" says
  * nothing about sessions. A sentence that picks a choice without naming the
  * subject counts when the sentence next to it names the subject and picks
@@ -171,25 +165,15 @@ function readPlan(
   const spellings = named ? (w: string) => [w] : wordForms;
   const keys = new Map(decisions.map((d) => [d.id, choiceKeys(d, words, named)]));
   const picks = (s: string) => decisions.some((d) => mentionsAny(s, keys.get(d.id)!, spellings));
-  const about = sentences.map((s) => names.some((a) => mentions(s, a)) || words.some((w) => mentionsWord(s, w)));
-  // A plan found through a hint may never say the subject's words: read it all.
-  const hintOnly = !about.some(Boolean);
-  const counts = sentences.map(
-    (s, i) =>
-      hintOnly ||
-      about[i] ||
-      (!OWN_PURPOSE.test(s) && [i - 1, i + 1].some((j) => about[j] === true && !picks(sentences[j]!))),
-  );
-
-  const evidence: Evidence = { used: new Map(), naming: sentences.find((_, i) => about[i]) };
-  sentences.forEach((s, i) => {
-    if (!counts[i]) return;
+  const about = (s: string) => names.some((a) => mentions(s, a)) || words.some((w) => mentionsWord(s, w));
+  const evidence: Evidence = { used: new Map(), naming: sentences.find(about) };
+  for (const s of statementsAbout(sentences, about, picks)) {
     for (const d of decisions) {
       if (evidence.used.has(d.id)) continue;
       const found = usedWords(s, keys.get(d.id)!, spellings);
       if (found.length) evidence.used.set(d.id, { decision: d, sentence: s, words: found });
     }
-  });
+  }
   return evidence;
 }
 
@@ -283,6 +267,13 @@ export const fromPage = (d: Decision, ari: string) => d.sources.some((s) => s.ar
 /** Subjects looked up per plan without being named in it. */
 const MAX_UNNAMED = 15;
 
+/** Internal Map helpers keep busy/stale outcomes out of the public contract. */
+export interface MapReviewActions {
+  unfinishedReviews(): Promise<{ subject: Subject; decision: Decision; verdict: 'confirm' | 'reject' }[]>;
+  reviewForMap(input: ReviewDecisionInput): Promise<Decision | null>;
+}
+type LedgerActions = PrecedentActions & MapReviewActions;
+
 /**
  * The action layer. Surfaces create it once per module, and Forge reuses warm
  * runtimes across invocations (and users), so every call builds its actions
@@ -291,20 +282,20 @@ const MAX_UNNAMED = 15;
 export function createLedgerActions(
   repo: LedgerRepo = new LedgerRepo(),
   deps: LedgerActionDeps = {},
-): PrecedentActions {
-  const names = Object.keys(ACTION_SCHEMAS) as ActionName[];
+): LedgerActions {
+  const names = [...Object.keys(ACTION_SCHEMAS), 'reviewForMap', 'unfinishedReviews'];
   return Object.fromEntries(
     names.map((name) => [
       name,
       (input: unknown) => {
-        const fresh = buildLedgerActions(repo, deps) as unknown as Record<ActionName, (i: unknown) => Promise<unknown>>;
+        const fresh = buildLedgerActions(repo, deps) as unknown as Record<string, (i: unknown) => Promise<unknown>>;
         return fresh[name](input);
       },
     ]),
-  ) as unknown as PrecedentActions;
+  ) as unknown as LedgerActions;
 }
 
-function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): PrecedentActions {
+function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerActions {
   const postPageComment = deps.postPageComment ?? postPageCommentAsUser;
   const canView = deps.canView ?? createUserCanView();
   const blast = deps.blast ?? ((d: Decision) => blastRadius(d));
@@ -408,7 +399,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     return false;
   }
 
-  const actions: PrecedentActions = {
+  const actions: LedgerActions = {
     async getCurrentDecision(input) {
       const { subject: text } = ACTION_SCHEMAS.getCurrentDecision.input.parse(input);
       const subject = await findVisibleSubject(text);
@@ -671,38 +662,58 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
       return output('listReviewQueue', { items });
     },
 
-    // Same rule as the mock until T21 settles it: confirming one side of a
-    // contradiction resolves it. The newer side supersedes the older;
-    // confirming the older side rejects the newer.
-    //
-    // Astra R02, policy D5 ("record and guard"): the reviewer comes from the
-    // Forge context and is recorded with every verdict. Only a decision still
-    // waiting for a person can be reviewed: a proposal, or either side of an
-    // unresolved contradiction. One review of a dispute at a time; a replay or
-    // a competing verdict that arrives after the first changes nothing and
-    // returns the decision as it now stands. A dispute whose other side this
-    // reviewer can't open is not theirs to settle.
+    async unfinishedReviews() {
+      const results = [];
+      for (const plan of await reviewLog.unfinished()) {
+        const visible = await visibleOnly(canView, await repo.getDecisions(plan.before.map((s) => s.id)));
+        const decision = visible.find((d) => d.id === plan.decisionId);
+        if (!decision || visible.length !== plan.before.length) continue;
+        results.push({ subject: await subjectOf(decision), decision, verdict: plan.verdict });
+      }
+      return results;
+    },
+
     async reviewDecision(input) {
-      const { decisionId, verdict } = ACTION_SCHEMAS.reviewDecision.input.parse(input);
-      const reviewer = deps.reviewer;
-      if (!reviewer) throw new Error('reviewDecision: no reviewer in the Forge context');
-      const seen = await getDecision(decisionId);
-      const seenRival = await rivalOf(seen);
-      if (await hasHiddenRival(seen)) {
-        throw new Error('reviewDecision: the other side of this dispute is not visible to you');
-      }
-      const lockKey = seenRival ? [seen.id, seenRival.id].sort().join(':') : seen.id;
-      const token = await reviewLock.acquire(lockKey); // throws if storage can't say: nothing changes
-      if (token === null) {
-        return output('reviewDecision', { decision: await getDecision(seen.id) });
-      }
-      try {
-        return await settle(seen.id, seenRival?.id ?? null, verdict, reviewer);
-      } finally {
-        await reviewLock.release(lockKey, token);
-      }
+      const request = ACTION_SCHEMAS.reviewDecision.input.parse(input);
+      const decision = await review(request, false) ?? await getDecision(request.decisionId);
+      return output('reviewDecision', { decision });
+    },
+
+    reviewForMap(input) {
+      return review(ACTION_SCHEMAS.reviewDecision.input.parse(input), true);
     },
   };
+
+  async function review({ decisionId, verdict }: ReviewDecisionInput, fromMap: boolean) {
+    const reviewer = deps.reviewer;
+    if (!reviewer) throw new Error('reviewDecision: no reviewer in the Forge context');
+    const seen = await getDecision(decisionId);
+    const rival = await rivalOf(seen);
+    if (await hasHiddenRival(seen)) {
+      throw new Error('reviewDecision: the other side of this dispute is not visible to you');
+    }
+    // Closing the rival changes rivalOf(). A retry must still take the same lock.
+    const original = await reviewLog.pending(seen.subjectId);
+    const lockKey = original?.lockKey ?? disputeKey(seen, rival);
+    const token = await reviewLock.acquire(lockKey);
+    if (token === null) {
+      if (fromMap) throw new Error('reviewDecision: another review is in progress, try again');
+      return null;
+    }
+    try {
+      const pending = await reviewLog.pending(seen.subjectId);
+      if (pending) {
+        if (pending.lockKey !== lockKey || pending.decisionId !== decisionId || pending.verdict !== verdict) {
+          throw new Error('reviewDecision: finish the pending review first');
+        }
+        await finishReview(repo, reviewLog, pending, canView);
+        return await getDecision(decisionId);
+      }
+      return await settle(decisionId, rival?.id ?? null, verdict, reviewer);
+    } finally {
+      await reviewLock.release(lockKey, token);
+    }
+  }
 
   /** A current decision on the other side of a contradiction that this viewer can't open. */
   async function hasHiddenRival(decision: Decision): Promise<boolean> {
@@ -732,41 +743,17 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): Precedent
     const unfinished = verdict === 'confirm' && decision.status === 'confirmed' && replaces.length > 0;
     const waiting = isCurrent(decision) && (decision.status === 'proposed' || rival !== null || unfinished);
     // Changed since the reviewer saw it (settled, or a different dispute now): leave it.
-    if (!waiting || (rival?.id ?? null) !== seenRivalId) return output('reviewDecision', { decision });
+    if (!waiting || (rival?.id ?? null) !== seenRivalId) return null;
     const closes = verdict === 'confirm' ? replaces : [];
     // Every decision this review changes must be one this reviewer can open (Astra re-audit R02).
     for (const d of [...(rival ? [rival] : []), ...closes]) {
       if (!(await canSee(canView, d))) throw new Error('reviewDecision: a decision this review would change is not visible to you');
     }
 
-    // Snapshot everything this review may change, for the undo log.
-    const touched = [decision.id, ...(rival ? [rival.id] : []), ...closes.map((d) => d.id)];
-    const before: DecisionSnapshot[] = [];
-    for (const id of new Set(touched)) {
-      const d = await repo.getDecision(id);
-      if (d) before.push({ id: d.id, status: d.status, validTo: d.validTo });
-    }
-    const edgesAdded: string[] = [];
-
-    await repo.setStatus(decision.id, verdict === 'confirm' ? 'confirmed' : 'rejected');
-    // An unsure SUPERSEDES sent this decision to review without closing the
-    // older one; the owner's confirmation completes it.
-    for (const d of closes) await repo.closeValidity(d.id, decision.validFrom);
-    if (verdict === 'confirm' && rival) {
-      if (Date.parse(decision.validFrom) >= Date.parse(rival.validFrom)) {
-        await repo.closeValidity(rival.id, decision.validFrom);
-        const edge = await repo.addEdge({ fromId: decision.id, toId: rival.id, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1 });
-        edgesAdded.push(edge.id);
-      } else {
-        await repo.setStatus(rival.id, 'rejected');
-      }
-    }
-    const after: DecisionSnapshot[] = [];
-    for (const d of await repo.getDecisions(before.map((s) => s.id))) {
-      after.push({ id: d.id, status: d.status, validTo: d.validTo });
-    }
-    await reviewLog.append({ at: Date.now(), decisionId: decision.id, verdict, reviewer, before, after, edgesAdded });
-    return output('reviewDecision', { decision: await getDecision(decision.id) });
+    const plan = planReview(decision, verdict, reviewer, rival, closes);
+    await reviewLog.begin(plan);
+    await finishReview(repo, reviewLog, plan, canView);
+    return getDecision(decisionId);
   }
 
   return actions;
