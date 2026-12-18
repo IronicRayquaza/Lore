@@ -1,4 +1,5 @@
 import raw from '@/data/ledger.json';
+import { mentionsAny, usedWords } from './plan-reading';
 
 export type State = 'current' | 'superseded' | 'contested' | 'review' | 'rejected';
 export type Relation = 'new' | 'supersedes' | 'refines' | 'reaffirms' | 'contradicts';
@@ -146,12 +147,43 @@ export interface Finding {
 
 const URGENCY = { replaced: 0, disagree: 1, related: 2, fits: 3 };
 
+/**
+ * A sentence that says what its choice is for ("Use Redis for caching") is
+ * about that purpose, so it never lends its choice to a neighbour. Same
+ * pattern as the real plan check.
+ */
+const OWN_PURPOSE =
+  /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
+
+const spellings = (w: string) => [w, `${w}s`];
+
+/**
+ * Checks a plan the way Lore does (Astra re-audit R04): sentence by sentence,
+ * and only sentences about the subject count. A negation, a move away, one of
+ * several alternatives or a comparison never reads as following a choice, so
+ * "fits" means the plan clearly uses the decision that stands. Anything less
+ * is "related": the decision is shown, with no verdict.
+ */
 export function checkPlan(plan: string, choices: Choices = {}): Finding[] {
   const text = plan.toLowerCase();
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.trim());
   return listSubjects(choices)
     .filter((s) => (WORDS[s.name] ?? []).some((w) => mentions(text, w)))
     .map((s): Finding => {
-      const follows = (d: Shown) => d.keywords.some((k) => mentions(text, k) || mentions(text, `${k}s`));
+      const choiceWords = new Set(s.decisions.flatMap((d) => d.keywords));
+      // Words that name the subject itself, not one of its choices.
+      const naming = (WORDS[s.name] ?? []).filter((w) => !choiceWords.has(w));
+      const picks = (x: string) => s.decisions.some((d) => mentionsAny(x, d.keywords, spellings));
+      const about = sentences.map((x) => naming.some((w) => mentions(x, w)));
+      // A plan found only by a choice's name ("Switch to Adyen") is read whole.
+      const own = about.some(Boolean)
+        ? sentences.filter(
+            (x, i) =>
+              about[i] ||
+              (!OWN_PURPOSE.test(x) && [i - 1, i + 1].some((j) => about[j] === true && !picks(sentences[j]!))),
+          )
+        : sentences;
+      const follows = (d: Shown) => own.some((x) => usedWords(x, d.keywords, spellings).length > 0);
       const main = s.decisions.filter(isMain);
       const now = main.filter((d) => d.state === 'current' || d.state === 'contested');
       const found = { subject: s.name, old: null, now, tickets: [] };
