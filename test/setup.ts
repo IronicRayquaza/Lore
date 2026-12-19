@@ -4,7 +4,12 @@
 import { vi } from 'vitest';
 
 vi.mock('@forge/kvs', () => ({
-  kvs: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
+  kvs: {
+    get: vi.fn(async () => undefined),
+    set: vi.fn(async () => undefined),
+    query: () => ({ where: () => ({ limit: () => ({ getMany: async () => ({ results: [] }) }) }) }),
+  },
+  WhereConditions: { beginsWith: (key: string) => key },
   default: {},
 }));
 

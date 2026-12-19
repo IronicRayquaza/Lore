@@ -48,8 +48,9 @@ async function setup() {
   const deps = { repo, budget: fakeBudget(), fetchSource, extract };
   const actions = createLedgerActions(repo, { canView: allowAll, blast: async () => ({ items: [], incomplete: false }) });
   /** Runs one ingest job for the page: what fetch returns, then what extraction says (or throws). */
-  const ingest = async (version: number, doc: SourceDocument | null, result?: ExtractionResult | Error) => {
-    fetchSource.mockResolvedValueOnce(doc);
+  const ingest = async (version: number | null, doc: SourceDocument | null | Error, result?: ExtractionResult | Error) => {
+    if (doc instanceof Error) fetchSource.mockRejectedValueOnce(doc);
+    else fetchSource.mockResolvedValueOnce(doc);
     if (result instanceof Error) extract.mockRejectedValueOnce(result);
     else if (result) extract.mockResolvedValueOnce(result);
     return processJob({ sourceAri: PAGE, version }, deps);
@@ -81,6 +82,91 @@ async function supersede(repo: LedgerRepo, olderId: string, newer: { id: string;
 }
 
 describe('page revisions (re-audit R05)', () => {
+  it('withholds current when neither the event nor the fetch supplies a version', async () => {
+    const { ingest, view } = await setup();
+    await ingest(1, pageDoc(1), found(decided('release schedule', 'Weekly', '2026-09-01')));
+    expect((await ingest(null, { ...pageDoc(2), version: null })).status).toBe('deferred');
+    expect(await view()).toEqual([]);
+  });
+
+  it('checks a newer fetched page even when two events omit the version', async () => {
+    const { ingest, view } = await setup();
+    await ingest(null, pageDoc(1), found(decided('release schedule', 'Weekly', '2026-09-01')));
+    await ingest(null, pageDoc(2), found());
+    expect(await view()).toEqual([]);
+  });
+
+  it('does not lose a newer versionless event while an earlier fetch is running', async () => {
+    const { ingest, repo } = await setup();
+    const results = await Promise.all([
+      ingest(null, pageDoc(1), found()),
+      ingest(null, pageDoc(2), found()),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['done', 'done']);
+    expect(await repo.pageRevision(PAGE)).toEqual({ version: 2, outcome: 'empty', checkedVersion: 2 });
+  });
+
+  it('can verify the same page again after a versionless fetch failed', async () => {
+    const { ingest, view } = await setup();
+    const release = found(decided('release schedule', 'Weekly', '2026-09-01'));
+    await ingest(1, pageDoc(1), release);
+    await ingest(null, { ...pageDoc(1), version: null });
+    expect(await view()).toEqual([]);
+    await ingest(0, pageDoc(1), release);
+    expect(await view()).toEqual(['release schedule: Weekly (current)']);
+  });
+
+  it('records a failed version lookup and retries it without extracting twice', async () => {
+    const { ingest, view, repo, extract } = await setup();
+    await ingest(1, pageDoc(1), found(decided('release schedule', 'Weekly', '2026-09-01')));
+    expect(await ingest(null, new Error('timeout'))).toMatchObject({ status: 'failed', error: 'timeout' });
+    expect(await view()).toEqual([]);
+    const [retry] = await repo.listJobs('failed');
+    expect((await ingest(retry.version, pageDoc(2), found())).status).toBe('done');
+    expect(await repo.listJobs('failed')).toEqual([]);
+    expect(extract).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a newer failed version unverified while advancing the last checked version', async () => {
+    const { repo, ingest, view } = await setup();
+    await ingest(4, null);
+    await ingest(2, pageDoc(2), found(decided('release schedule', 'Weekly', '2026-09-01')));
+    expect(await repo.pageRevision(PAGE)).toEqual({ version: 4, outcome: 'unverified', checkedVersion: 2 });
+    expect(await view()).toEqual([]);
+  });
+
+  it('retries a versionless page job without paying again for a checked version', async () => {
+    const { ingest, extract, view, repo } = await setup();
+    const release = found(decided('release schedule', 'Weekly', '2026-09-01'));
+    await ingest(null, pageDoc(1), release);
+    expect((await ingest(null, pageDoc(1))).status).toBe('duplicate');
+    expect(extract).toHaveBeenCalledOnce();
+    expect((await ingest(null, { ...pageDoc(2), version: null })).status).toBe('deferred');
+    expect(await view()).toEqual([]);
+    const [retry] = await repo.listJobs('deferred');
+    expect((await ingest(retry.version, pageDoc(2), release)).status).toBe('done');
+    expect(await view()).toEqual(['release schedule: Weekly (current)']);
+    expect(await repo.listJobs('deferred')).toEqual([]);
+    expect((await ingest(2, pageDoc(2))).status).toBe('duplicate');
+    expect(extract).toHaveBeenCalledTimes(2);
+  });
+
+  it('never publishes a checked empty version with the previous version still current', async () => {
+    const { ingest, view, repo, db } = await setup();
+    await ingest(1, pageDoc(1), found(decided('release schedule', 'Weekly', '2026-09-01')));
+    const execute = db.execute.bind(db);
+    const stale: string[] = [];
+    vi.spyOn(db, 'execute').mockImplementation(async (sql, args) => {
+      const count = await execute(sql, args);
+      const revision = await repo.pageRevision(PAGE);
+      if (revision?.version === 2 && revision.outcome === 'empty') stale.push(...await view());
+      return count;
+    });
+    expect((await ingest(2, pageDoc(2), found())).status).toBe('done');
+    expect(stale).toEqual([]);
+    expect(await view()).toEqual([]);
+  });
+
   it('leaves the page unverified and retries if saving the checked version failed', async () => {
     const { ingest, repo, view } = await setup();
     await ingest(1, pageDoc(1), found(decided('release schedule', 'Weekly', '2026-09-01')));

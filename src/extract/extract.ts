@@ -164,9 +164,7 @@ const MIN_QUOTE_LETTERS = 6;
 const NEGATION =
   /\b(?:not|never|no|nor|neither|without|cannot|dont|doesnt|didnt|wont|wouldnt|cant|couldnt|shouldnt|isnt|arent|wasnt|werent|mustnt|havent|hasnt|hadnt|neednt|no longer)\b/;
 /** Words that make a statement conditional. */
-const CONDITION = /\b(?:unless|except|until|if|provided|only|once|when)\b/;
-/** Words that make the quoted part conditional when they follow it. */
-const CONDITION_AFTER = /^\s*,?\s*(?:but\s+)?(?:unless|except|until|if|provided|as long as|only|when)\b/;
+const CONDITION = /\b(?:unless|except|until|if|provided|only|once|when|as long as)\b/;
 
 /**
  * The quote as the source writes it, or null when the source doesn't say it.
@@ -186,13 +184,13 @@ export function quoteFromText(quote: string, text: string): string | null {
   if (joined.length < MIN_QUOTE_CHARS) return null;
   if ((joined.match(/[\p{L}\p{N}]/gu) ?? []).length < MIN_QUOTE_LETTERS) return null;
   const { s: source, at } = squashMapped(text);
-  const sentenceBefore = (i: number) => source.slice(0, i).split(/[.!?;:\n]/).at(-1)!;
+  const sentenceBefore = (i: number) => source.slice(0, i).split(/[.!?;\n]/).at(-1)!;
   const sentenceAfter = (i: number) => source.slice(i).split(/[.!?;\n]/)[0]!;
 
   // Try each place the first piece appears: the first may follow a "not".
   for (let start = source.indexOf(pieces[0]!); start >= 0; start = source.indexOf(pieces[0]!, start + 1)) {
     const prefix = sentenceBefore(start);
-    if (CONDITION.test(prefix)) continue;
+    if (CONDITION.test(prefix) || /\brefus(?:e|es|ed|ing) to\s*$/.test(prefix)) continue;
     const lead = prefix.trim().split(/\s+/).slice(-3).join(' ');
     if (NEGATION.test(lead.replace(/\bno\b(?! longer)/g, ''))) continue; // "no doubt we use" still says it
     const spans: [number, number][] = [[start, start + pieces[0]!.length]];
@@ -209,7 +207,9 @@ export function quoteFromText(quote: string, text: string): string | null {
     }
     if (!ok) continue; // a later start may sit closer to the next piece
     const end = spans.at(-1)!;
-    if (CONDITION_AFTER.test(sentenceAfter(end[1]))) continue;
+    // A qualification can come several words later ("in tests only").
+    const tail = sentenceAfter(end[1]);
+    if (CONDITION.test(tail) || NEGATION.test(tail)) continue;
     // Keep the source's own full stop when the quote ends with one.
     const stop = /[.!?]$/.exec(squash(quote))?.[0];
     if (stop && source[end[1]] === stop) end[1] += 1;

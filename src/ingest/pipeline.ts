@@ -37,7 +37,22 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
   // The budget gate inside callTool reserves and settles the tokens; this
   // pipeline only totals them for the job row.
   const extract = deps.extract ?? ((doc, known) => extractDecisions(doc, undefined, known, budget));
-  if (!(await repo.claimJob(job.sourceAri, job.version))) return { status: 'duplicate' };
+  // Two versionless page events may fetch different versions concurrently.
+  // Resolve the version before deduplication. Jira comments keep key zero.
+  const lookup = !job.version && parseSourceAri(job.sourceAri)?.kind === 'confluence-page'
+    ? await deps.fetchSource(job.sourceAri).then((doc) => ({ doc }), (error: unknown) => ({ error }))
+    : null;
+  const fetchedVersion = lookup && 'doc' in lookup ? lookup.doc?.version : null;
+  let refresh = lookup !== null;
+  if (fetchedVersion) {
+    // A failed lookup may have invalidated a previously checked version.
+    const last = await repo.pageRevision(job.sourceAri);
+    refresh = last?.version === fetchedVersion && last.outcome === 'unverified';
+    job = { ...job, version: fetchedVersion };
+  }
+  const claimed = await repo.claimJob(job.sourceAri, job.version, refresh);
+  if (fetchedVersion) await repo.finishJob(job.sourceAri, 0, { state: 'done' });
+  if (!claimed) return { status: 'duplicate' };
 
   const spend = { total: 0 };
   // Which page version this job read, for the page's revision record (R05).
@@ -45,14 +60,15 @@ export async function processJob(job: IngestJob, deps: PipelineDeps): Promise<Jo
   let readVersion = job.version;
   const revision = (outcome: PageRevisionOutcome) => recordRevision(repo, job.sourceAri, readVersion, outcome);
   try {
-    const doc = await deps.fetchSource(job.sourceAri);
+    if (lookup && 'error' in lookup) throw lookup.error;
+    const doc = lookup ? lookup.doc : await deps.fetchSource(job.sourceAri);
     if (!doc) {
       await revision('unverified');
       return await skip(repo, job, 'source not found or not readable');
     }
     // Events can arrive before the API serves that version. Retry without
     // paying to extract a stale copy or certifying it as the new revision.
-    if (doc.kind === 'confluence-page' && (doc.version === null || doc.version < (job.version ?? 0))) {
+    if (doc.kind === 'confluence-page' && (!doc.version || doc.version < (job.version ?? 0))) {
       const reason = 'page version not available yet';
       await revision('unverified');
       await repo.finishJob(job.sourceAri, job.version, { state: 'deferred', error: reason });
@@ -116,8 +132,8 @@ async function recordRevision(
   version: number | null,
   outcome: PageRevisionOutcome,
 ): Promise<void> {
-  if (version === null || parseSourceAri(sourceAri)?.kind !== 'confluence-page') return;
-  await repo.recordPageRevision(sourceAri, version, outcome);
+  if (parseSourceAri(sourceAri)?.kind !== 'confluence-page') return;
+  await repo.recordPageRevision(sourceAri, version ?? 0, outcome);
 }
 
 async function skip(repo: LedgerRepo, job: IngestJob, reason: string): Promise<JobOutcome> {

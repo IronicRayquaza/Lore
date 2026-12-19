@@ -17,7 +17,7 @@ const UNDECIDED =
 const HISTORY = /\b(?:used to|previously|formerly|originally|legacy|in the past)\b/i;
 /** Words just before a choice that move away from it. */
 const LEAVING =
-  /(?:\b(?:not|never|no longer|without|avoid|avoiding|instead of|rather than|away from|off|drop|dropping|stop|stopping|remove|removing|retire|retiring|replace|replacing|deprecate|deprecating|phase out|phasing out|ditch|ditching)\b|n['’]t\b)/i;
+  /\b(?:instead of|rather than|away from|off|drop|dropping|stop|stopping|remove|removing|retire|retiring|replace|replacing|deprecate|deprecating|phase out|phasing out|ditch|ditching)\b/i;
 /** Words just after a choice that move away from it: "Postgres is being replaced". */
 const LEFT_AFTER =
   /^\W*(?:(?:is|are|was|will|be|gets|being|has|been|got)\s+)*(?:replaced|deprecated|retired|removed|dropped|phased out|going away|goes away)\b/i;
@@ -31,8 +31,10 @@ const LOOKBACK_WORDS = 6;
  * Plain negation. Unlike "replace" or "stop", it governs the whole move, so
  * it still applies across "to": "do not switch sessions to Redis".
  */
-const NEGATION = /\b(?:not|never|no longer|without|avoid|avoiding)\b|n['’]t\b/i;
-const PROHIBITED = /^\s+(?:(?:must|should|can|may|will|shall|is|are|be)\s+)*(?:not|never|cannot|forbidden|prohibited|banned|disallowed|(?:must|should|can|wo|is|are)n['’]t)\b/i;
+const NEGATION = /\b(?:not|never|cannot|no longer|without|avoid|avoiding)\b|n['’]t\b/i;
+// The subject may sit between a choice and the ban ("Redis for sessions is forbidden").
+const PROHIBITED = /\b(?:forbidden|prohibited|banned|disallowed|cannot|no longer|(?:must|should|can|may|will|shall|is|are|be)\s+(?:not|never)|(?:must|should|can|wo|is|are)n['’]t)\b|^\s+(?:not|never)\b/i;
+const CONDITIONAL = /\b(?:if|unless|provided that|subject to|pending approval)\b/i;
 /** A choice offered as one of several: "Redis or DynamoDB", "either Redis or". */
 const ALTERNATIVE_BEFORE = /\b(?:or|nor|either|and\/or)\s*$/i;
 /** "Redis or DynamoDB", "DynamoDB, Redis or Postgres"; "Redis, not Postgres or X" is a choice. */
@@ -57,7 +59,7 @@ function insideQuotes(sentence: string, start: number): boolean {
 
 /** How the sentence uses the choice word found at [start, end). */
 export function readUse(sentence: string, start: number, end: number): Use {
-  if (UNDECIDED.test(sentence) || insideQuotes(sentence, start)) return 'unsure';
+  if (UNDECIDED.test(sentence) || CONDITIONAL.test(sentence) || insideQuotes(sentence, start)) return 'unsure';
   // One of several alternatives picks nothing (re-audit R04).
   if (ALTERNATIVE_BEFORE.test(sentence.slice(0, start)) || ALTERNATIVE_AFTER.test(sentence.slice(end))) return 'unsure';
   const { before, after } = clauseAround(sentence, start, end);
@@ -67,7 +69,7 @@ export function readUse(sentence: string, start: number, end: number): Use {
   // in "replace Redis with Postgres", "replace" is about Redis.
   const targets = [...near.matchAll(TARGET)];
   const own = targets.length ? near.slice((targets.at(-1)!.index ?? 0) + targets.at(-1)![0].length) : near;
-  if (LEAVING.test(own)) return 'leaves';
+  if (LEAVING.test(own) || NEGATION.test(own)) return 'leaves';
   // A negation of the move itself still reaches its target: "do not switch
   // session storage to Redis". An "and" starts a new move: "do not use
   // Postgres and move to Redis".
@@ -104,6 +106,8 @@ export function mentionsAny(sentence: string, words: string[], spellings: (w: st
 /** A purpose such as "for caching", excluding "for it", "for now", etc. */
 const PURPOSE =
   /\bfor\s+(?!(?:it|them|this|that|these|those|now|sure|good|example|instance|the time being|all)\b)(?:the\s+|our\s+|a\s+|an\s+|its\s+)?[a-z]/i;
+/** "Store carts in X", "sessions in Y", "use X as a cache". */
+const ASSIGNMENT = /\b(?:in|as|via|on|using|with)\s+[a-z]/i;
 
 /** Keep separate instructions like "Redis for caching and X for sessions" apart.
  * A hint can fill in a missing subject, but never override an explicit purpose. */
@@ -113,11 +117,15 @@ export function statementsAbout(
   picksChoice: (text: string) => boolean,
 ): string[] {
   const statements = sentences.flatMap((s) => {
-    const parts = s.split(/\s+and\s+|;\s*/i);
-    if (parts.filter((p) => PURPOSE.test(p)).length < 2) return [s];
-    // Splitting can detach a question mark or a shared negation from one choice.
-    if (UNDECIDED.test(s) || NEGATION.test(s)) return [];
-    return parts;
+    const parts = s.split(/[,;]\s*(?:(?:and|but)\s+)?|\s+(?:and|but|whereas)\s+/i);
+    // Keep lists, reversals and "Redis, not Postgres" intact. A second task
+    // can name its subject directly ("store sessions in X") without "for".
+    if (parts.length < 2) return [s];
+    const tasks = parts.filter((p) => PURPOSE.test(p) || ASSIGNMENT.test(p));
+    if (tasks.length < 2) return [s];
+    if (UNDECIDED.test(s) || NEGATION.test(s) || CONDITIONAL.test(s)) return [];
+    // A choice in another task must not be inherited through the adjacent-sentence rule.
+    return tasks.filter(namesSubject);
   });
   const about = statements.map(namesSubject);
   const implicit = !about.some(Boolean);

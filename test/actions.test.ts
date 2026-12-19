@@ -55,6 +55,22 @@ async function ledger() {
 
 describe('real action layer', () => {
   it.each([
+    ['We cannot use Redis for session storage.', null],
+    ['We cannot move session storage to Redis.', null],
+    ['Redis is no longer allowed for session storage.', null],
+    ['If approved, use Redis for session storage.', null],
+    ['Cache in Redis and use DynamoDB for sessions.', null],
+    ['Use Redis as a cache and store sessions in DynamoDB.', null],
+    ['Store carts in Redis and sessions in Postgres.', 'conflicts'],
+    ['Store carts in Postgres and sessions in Redis.', 'agrees'],
+    ['Use Redis for session storage and add an index to the session table.', 'agrees'],
+    ['Use Redis for caching, but store sessions in Postgres.', 'conflicts'],
+    ['Use Redis for session storage, not Postgres.', 'agrees'],
+    ['Using Redis for session storage is not allowed.', null],
+    ['Redis for session storage is forbidden.', null],
+    ['Use Redis for caching, DynamoDB for session storage.', null],
+    ['Use Redis for caching and store sessions in DynamoDB.', null],
+    ['Use Postgres for caching and store sessions in Redis.', 'agrees'],
     ['Redis must not be used for session storage.', null],
     ['Session storage: Redis is forbidden.', null],
     ['Avoid switching session storage to Redis.', null],
@@ -982,6 +998,7 @@ describe('Decision Map review recovery', () => {
     const { repo, ids } = await ledger();
     const deps = { ...reviewing(), canView: allowAll, blast: async () => ({ items: [], incomplete: false }) };
     const older = relation === 'CONTRADICTS' ? ids.r100 : ids.redis;
+    const stalePage = 'ari:cloud:confluence:c1:page/2';
     const proposal = relation === 'CONTRADICTS' ? ids.r600 : await repo.insertDecision({
       subjectId: ids.sessions.id, choice: 'DynamoDB', rationale: 'r', quote: 'We use DynamoDB.', ownerAri: null,
       confidence: 0.62, status: 'proposed', validFrom: '2026-12-10T00:00:00.000Z',
@@ -989,6 +1006,10 @@ describe('Decision Map review recovery', () => {
     });
     if (relation === 'SUPERSEDES') {
       await applyLabels(repo, proposal, [older], [{ existingId: older.id, relation, confidence: 0.99 }]);
+      // An older page without the new proposal would otherwise qualify for a draft.
+      await repo.addSource(ids.postgres.id, {
+        ari: stalePage, containerAri: stalePage, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/2', title: 'ADR-002',
+      });
     }
     // Each click gets a fresh action layer, just like a new resolver invocation.
     const confirm = () => review(proposal.id, 'confirm', createLedgerActions(repo, deps), async () => new Map());
@@ -1010,8 +1031,65 @@ describe('Decision Map review recovery', () => {
       await undoReviews(repo, deps.reviewLog);
       expect(await timeline()).toEqual(original);
     };
-    return { repo, ...deps, confirm, retryAndUndo, timeline, original, ids, proposal, layer: createLedgerActions(repo, deps) };
+    return { repo, ...deps, confirm, retryAndUndo, timeline, original, ids, proposal, stalePage, layer: createLedgerActions(repo, deps) };
   }
+
+  it('does not approve both sides of an interrupted replacement before a retry', async () => {
+    const { repo, confirm, layer, retryAndUndo, ids, proposal, stalePage } = await fixture('SUPERSEDES');
+    const subject = ids.sessions.canonicalName;
+    vi.spyOn(repo, 'closeValidity').mockRejectedValueOnce(new Error('lost connection'));
+    await expect(confirm()).rejects.toThrow('lost connection');
+    const answer = await layer.getCurrentDecision({ subject });
+    expect.soft(answer.current.map((d) => d.id)).toEqual([ids.redis.id]);
+    const map = (await layer.listSubjects({})).subjects.find((s) => s.subject.id === ids.sessions.id);
+    expect.soft(map?.current.map((d) => d.id)).toEqual([ids.redis.id]);
+    const history = await layer.getDecisionHistory({ subject });
+    expect.soft(history.decisions.find((d) => d.id === proposal.id)?.status).toBe('proposed');
+    const page = await layer.getDecisionsForContent({ ari: PAGE });
+    expect.soft(page.items.find((i) => i.decision.id === proposal.id)?.state).toBe('pending-review');
+    await expect.soft(layer.draftPageUpdate({ decisionId: proposal.id, pageAri: stalePage, post: false })).rejects.toThrow();
+    const approved = [];
+    for (const choice of ['Redis', 'DynamoDB']) {
+      const { findings } = await layer.checkConflicts({ plan: 'Use ' + choice + ' for session storage.' });
+      if (findings.some((f) => f.verdict === 'agrees')) approved.push(choice);
+    }
+    expect.soft(approved).not.toContain('DynamoDB');
+    await retryAndUndo();
+  });
+
+  it('can finish saving a review after a later decision replaces its winner', async () => {
+    const { getReviewQueue } = await import('../src/ui/review');
+    const { repo, confirm, layer, reviewLog, proposal } = await fixture('CONTRADICTS');
+    vi.spyOn(reviewLog, 'append').mockRejectedValueOnce(new Error('log down'));
+    await expect(confirm()).rejects.toThrow('log down');
+    const latest = await repo.insertDecision({
+      subjectId: proposal.subjectId, choice: '900 requests per minute', rationale: 'r',
+      quote: 'Use 900 instead.', ownerAri: null, confidence: 0.95, status: 'confirmed',
+      validFrom: '2026-12-18T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    const winner = (await repo.getDecision(proposal.id))!;
+    await applyLabels(repo, latest, [winner], [{ existingId: winner.id, relation: 'SUPERSEDES', confidence: 0.99 }]);
+    const standing = async () => (await layer.getCurrentDecision({ subject: 'public API rate limit' })).current.map((d) => d.id);
+    expect(await standing()).toEqual([latest.id]);
+    await expect(confirm()).resolves.toBeNull();
+    expect(await standing()).toEqual([latest.id]);
+    expect((await repo.current(proposal.subjectId)).map((d) => d.id)).toEqual([latest.id]);
+    expect(reviewLog.entries.filter((e) => e.decisionId === winner.id)).toHaveLength(1);
+    expect((await getReviewQueue(layer)).entries.some((e) => e.decision.id === winner.id)).toBe(false);
+  });
+
+  it('does not treat an unexplained change to the winner as a later supersession', async () => {
+    const { repo, confirm, reviewLog, proposal, timeline } = await fixture('CONTRADICTS');
+    vi.spyOn(reviewLog, 'append').mockRejectedValueOnce(new Error('log down'));
+    await expect(confirm()).rejects.toThrow('log down');
+    await repo.closeValidity(proposal.id, '2026-12-18T00:00:00.000Z');
+    const changed = await timeline();
+    await expect(confirm()).rejects.toThrow(/changed during review/);
+    expect(await timeline()).toEqual(changed);
+    expect(reviewLog.entries).toEqual([]);
+    expect(await reviewLog.pending(proposal.subjectId)).toBeDefined();
+  });
 
   it('never tells the Map a busy dispute was confirmed', async () => {
     const { confirm, reviewLock, reviewLog, timeline, original } = await fixture('CONTRADICTS');
@@ -1029,9 +1107,19 @@ describe('Decision Map review recovery', () => {
   });
 
   it('recovers a failed log write from the Map and keeps the original undo snapshot', async () => {
-    const { reviewLog, confirm, retryAndUndo } = await fixture('CONTRADICTS');
+    const { reviewLog, confirm, retryAndUndo, layer, ids } = await fixture('CONTRADICTS');
+    const subject = ids.rate.canonicalName;
+    const disputed = await layer.getCurrentDecision({ subject });
+    const history = await layer.getDecisionHistory({ subject });
+    expect(disputed.contested).toBe(true);
     vi.spyOn(reviewLog, 'append').mockRejectedValueOnce(new Error('kvs down'));
     await expect(confirm()).rejects.toThrow('kvs down');
+    expect.soft(await layer.getCurrentDecision({ subject })).toEqual(disputed);
+    expect.soft(await layer.getDecisionHistory({ subject })).toEqual(history);
+    const map = (await layer.listSubjects({})).subjects.find((s) => s.subject.id === ids.rate.id);
+    expect.soft(map?.contested).toBe(true);
+    const page = await layer.getDecisionsForContent({ ari: PAGE });
+    expect.soft(page.items.find((i) => i.decision.id === ids.r600.id)?.state).toBe('contested');
     await retryAndUndo();
   });
 

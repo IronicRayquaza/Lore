@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Decision } from '../../packages/schema';
+import type { Decision, Edge } from '../../packages/schema';
 import type { LedgerRepo } from '../ledger/repo';
 import type { DecisionSnapshot, PendingReview, ReviewLog } from './review-log';
 import { canSee, type CanView } from './visibility';
@@ -36,16 +36,61 @@ function matches(d: Decision, snapshot: DecisionSnapshot): boolean {
   return d.status === snapshot.status && d.validTo === snapshot.validTo;
 }
 
+/** Only a recorded successor can explain why a confirmed winner has since closed. */
+async function replacedSinceReview(repo: LedgerRepo, plan: PendingReview, winner: Decision) {
+  if (plan.verdict !== 'confirm' || winner.status !== 'confirmed' || !winner.validTo) return false;
+  const successor = await repo.supersededBy(winner.id);
+  return successor?.subjectId === plan.subjectId && successor.status === 'confirmed' &&
+    successor.validFrom === winner.validTo && successor.validFrom >= winner.validFrom;
+}
+
+/** SQL changes are provisional until the log is saved. Project the last
+ * committed status and edges for readers only. Never restore an old dispute
+ * over a newer confirmed successor. Source visibility is still checked by the caller. */
+export async function committedView(repo: LedgerRepo, plans: PendingReview[]) {
+  const before = new Map<string, DecisionSnapshot>();
+  const hidden = new Set<string>();
+  const winners = new Map((await repo.getDecisions(plans.map((p) => p.decisionId))).map((d) => [d.id, d]));
+  for (const plan of plans) {
+    const winner = winners.get(plan.decisionId);
+    if (winner && await replacedSinceReview(repo, plan, winner)) continue;
+    for (const snapshot of plan.before) before.set(snapshot.id, snapshot);
+    for (const id of plan.edgesAdded) hidden.add(id);
+  }
+  return {
+    decision(d: Decision): Decision {
+      const snapshot = before.get(d.id);
+      return snapshot ? { ...d, status: snapshot.status, validTo: snapshot.validTo } : d;
+    },
+    showEdge: (e: Edge) => !hidden.has(e.id),
+  };
+}
+
 /** Resume only the intended changes, even when a write succeeded but its reply was lost. */
 export async function finishReview(repo: LedgerRepo, log: ReviewLog, plan: PendingReview, canView: CanView) {
   const ids = plan.before.map((d) => d.id);
   const current = new Map((await repo.getDecisions(ids)).map((d) => [d.id, d]));
+  let replaced = false;
   for (const [i, before] of plan.before.entries()) {
     const d = current.get(before.id);
     if (!d || d.subjectId !== plan.subjectId || !(await canSee(canView, d))) {
       throw new Error('reviewDecision: a decision this review would change is not visible to you');
     }
-    if (!matches(d, before) && !matches(d, plan.after[i])) throw new Error('reviewDecision: decision changed during review');
+    if (matches(d, before) || matches(d, plan.after[i])) continue;
+    if (d.id !== plan.decisionId || !(await replacedSinceReview(repo, plan, d))) {
+      throw new Error('reviewDecision: decision changed during review');
+    }
+    replaced = true;
+  }
+  if (replaced) {
+    // Only the log may be missing. Never replay stale writes over reconciliation.
+    const complete = plan.after.every((d) => d.id === plan.decisionId || matches(current.get(d.id)!, d));
+    const edges = await repo.edgesTouching([plan.decisionId]);
+    if (!complete || !plan.edgesAdded.every((id) => edges.some((e) => e.id === id))) {
+      throw new Error('reviewDecision: decision changed during review');
+    }
+    await log.append(plan);
+    return;
   }
   // Confirm the replacement before closing its predecessor. Never leave a gap.
   for (const target of plan.after) {

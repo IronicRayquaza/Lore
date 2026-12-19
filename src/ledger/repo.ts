@@ -589,17 +589,18 @@ export class LedgerRepo {
       [pageAri, version, outcome, checked, now],
     );
     if (inserted > 0) return;
+    // Publish both watermarks together. A check can advance checked_version
+    // while a newer event remains unverified. Zero denotes an unknown page
+    // version and may invalidate the badge without moving either watermark.
     await this.db.execute(
-      'UPDATE page_revisions SET version = ?, outcome = ?, updated_at = ? WHERE page_ari = ? AND version <= ?',
-      [version, outcome, now, pageAri, version],
+      `UPDATE page_revisions SET
+         outcome = CASE WHEN version <= ? OR ? = 0 THEN ? ELSE outcome END,
+         checked_version = CASE WHEN checked_version IS NULL OR checked_version < ? THEN ? ELSE checked_version END,
+         version = CASE WHEN version < ? THEN ? ELSE version END,
+         updated_at = ?
+       WHERE page_ari = ?`,
+      [version, version, outcome, checked, checked, version, version, now, pageAri],
     );
-    if (checked !== null) {
-      await this.db.execute(
-        `UPDATE page_revisions SET checked_version = ?, updated_at = ?
-         WHERE page_ari = ? AND (checked_version IS NULL OR checked_version <= ?)`,
-        [checked, now, pageAri, checked],
-      );
-    }
   }
 
   /** The latest version of a page Lore read, or null if none since R05. */
@@ -640,8 +641,9 @@ export class LedgerRepo {
    * Claims a source version for processing. Returns false when it is already
    * claimed, running or finished, which is how M1 skips duplicate events.
    * Deferred and failed jobs can be claimed again. A null version is stored as 0.
+   * Page refreshes may also reopen a finished job, never a live worker's claim.
    */
-  async claimJob(sourceAri: string, version: number | null): Promise<boolean> {
+  async claimJob(sourceAri: string, version: number | null, refresh = false): Promise<boolean> {
     const now = this.now();
     const inserted = await this.db.execute(
       `INSERT IGNORE INTO jobs (id, source_ari, version, state, error, tokens_used, created_at, updated_at)
@@ -654,8 +656,9 @@ export class LedgerRepo {
     const reclaimed = await this.db.execute(
       `UPDATE jobs SET state = 'running', error = NULL, updated_at = ?
        WHERE source_ari = ? AND version = ?
-         AND (state IN ('deferred', 'failed') OR (state = 'running' AND updated_at < ?))`,
-      [now, sourceAri, version ?? 0, now - STALE_RUNNING_MS],
+         AND (state IN ('deferred', 'failed') OR (? = 1 AND state IN ('done', 'skipped'))
+              OR (state = 'running' AND updated_at < ?))`,
+      [now, sourceAri, version ?? 0, refresh ? 1 : 0, now - STALE_RUNNING_MS],
     );
     return reclaimed > 0;
   }

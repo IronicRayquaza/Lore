@@ -31,7 +31,7 @@ import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
 import { mentionsAny, statementsAbout, usedWords } from './plan-reading';
 import { kvsReviewLock, kvsReviewLog, type ReviewLock, type ReviewLog } from './review-log';
-import { disputeKey, finishReview, planReview } from './review-write';
+import { committedView, disputeKey, finishReview, planReview } from './review-write';
 import { canSee, checkVisible, createUserCanView, seenAs, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
@@ -303,16 +303,16 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
   const reviewLock = deps.reviewLock ?? kvsReviewLock;
 
   // Visibility-aware reads: nothing from a page or issue the viewer can't open.
-  const currentOn = async (subjectId: string) => {
-    const current = await visibleOnly(canView, await repo.current(subjectId));
-    if (current.every((d) => d.status === 'confirmed')) return current;
-    return standing(current, await repo.edgesTouching(current.map((d) => d.id)));
+  const viewOf = async (subjectIds: string[]) => {
+    const plans = await Promise.all([...new Set(subjectIds)].map((id) => reviewLog.pending(id)));
+    return committedView(repo, plans.filter((plan) => plan !== undefined));
   };
-  const decisionsForContent = async (ari: string) => visibleOnly(canView, await repo.decisionsForContent(ari));
   /** What a page or issue states now, with the page's revision record (R05). */
-  const statesOfContent = async (ari: string): Promise<PageStates> => {
+  const statesOfContent = async (ari: string) => {
     const revision = parseSourceAri(ari)?.kind === 'confluence-page' ? await repo.pageRevision(ari) : null;
-    return pageStates(await decisionsForContent(ari), ari, revision);
+    const visible = await visibleOnly(canView, await repo.decisionsForContent(ari));
+    const view = await viewOf(visible.map((d) => d.subjectId));
+    return { ...pageStates(visible.map(view.decision), ari, revision), view };
   };
   /**
    * A subject's decisions and edges the viewer can see. uncheckedCurrent: a
@@ -321,11 +321,12 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
    */
   async function timeline(subjectId: string): Promise<{ decisions: Decision[]; edges: Edge[]; uncheckedCurrent: boolean }> {
     const all = await repo.timeline(subjectId);
-    const { visible: decisions, unchecked } = await checkVisible(canView, all.decisions);
+    const view = await viewOf([subjectId]);
+    const { visible: decisions, unchecked } = await checkVisible(canView, all.decisions.map(view.decision));
     const ids = new Set(decisions.map((d) => d.id));
     return {
       decisions,
-      edges: all.edges.filter((e) => ids.has(e.fromId) && ids.has(e.toId)),
+      edges: all.edges.filter((e) => view.showEdge(e) && ids.has(e.fromId) && ids.has(e.toId)),
       uncheckedCurrent: unchecked.some(isCurrent),
     };
   }
@@ -354,16 +355,6 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
     );
   }
 
-  /**
-   * findSubject, for a viewer: a subject whose every decision comes from
-   * sources they can't open is not named to them, not even its aliases
-   * (Astra R01). One with visible history and no current choice still is.
-   */
-  async function findVisibleSubject(text: string): Promise<Subject | null> {
-    const subject = await findSubject(text);
-    return subject && (await timeline(subject.id)).decisions.length > 0 ? subject : null;
-  }
-
   async function subjectOf(decision: Decision): Promise<Subject> {
     const s = await repo.getSubject(decision.subjectId);
     if (!s) throw new Error(`ledger: no subject ${decision.subjectId}`);
@@ -377,34 +368,39 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
   }
 
   /** The current other side of an unresolved contradiction, if any. */
-  async function rivalOf(decision: Decision, edges?: Edge[]): Promise<Decision | null> {
+  async function rivalOf(decision: Decision, project = (d: Decision) => d): Promise<Decision | null> {
     if (!isCurrent(decision)) return null;
-    for (const e of edges ?? (await repo.edgesTouching([decision.id]))) {
+    for (const e of await repo.edgesTouching([decision.id])) {
       if (e.type !== 'CONTRADICTS' || (e.fromId !== decision.id && e.toId !== decision.id)) continue;
       const other = await visibleDecision(e.fromId === decision.id ? e.toId : e.fromId);
-      if (other && isCurrent(other)) return other;
+      if (!other) continue;
+      const rival = project(other);
+      if (isCurrent(rival)) return rival;
     }
     return null;
   }
 
-  async function stateOf(decision: Decision): Promise<DecisionState> {
+  async function stateOf(decision: Decision, project: (d: Decision) => Decision): Promise<DecisionState> {
     if (decision.status === 'rejected') return 'rejected';
     if (decision.validTo !== null) return 'superseded';
-    if (await rivalOf(decision)) return 'contested';
+    if (await rivalOf(decision, project)) return 'contested';
     return decision.status === 'proposed' ? 'pending-review' : 'current';
   }
 
-  async function isContested(current: Decision[]): Promise<boolean> {
-    for (const d of current) if (await rivalOf(d)) return true;
-    return false;
+  function isContested(decisions: Decision[], edges: Edge[]): boolean {
+    const open = new Set(decisions.filter(isCurrent).map((d) => d.id));
+    return edges.some((e) => e.type === 'CONTRADICTS' && open.has(e.fromId) && open.has(e.toId));
   }
 
   const actions: LedgerActions = {
     async getCurrentDecision(input) {
       const { subject: text } = ACTION_SCHEMAS.getCurrentDecision.input.parse(input);
-      const subject = await findVisibleSubject(text);
-      const current = subject ? (await currentOn(subject.id)).sort(newestFirst) : [];
-      return output('getCurrentDecision', { subject, current, contested: await isContested(current) });
+      const subject = await findSubject(text);
+      const { decisions, edges } = subject ? await timeline(subject.id) : { decisions: [], edges: [] };
+      const current = standing(decisions.filter(isCurrent), edges).sort(newestFirst);
+      return output('getCurrentDecision', {
+        subject: decisions.length ? subject : null, current, contested: isContested(decisions, edges),
+      });
     },
 
     async getDecisionHistory(input) {
@@ -491,7 +487,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
         const top = current.at(0);
         if (!top) {
           findings.push({ ...base, verdict: 'no-current-decision' as const, explanation: `There is no current decision on ${name}.` });
-        } else if (await isContested(current)) {
+        } else if (isContested(decisions, edges)) {
           findings.push({
             ...base,
             verdict: 'contested' as const,
@@ -527,6 +523,9 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
       const { decisionId, pageAri, post } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
       const decision = await getDecision(decisionId);
       // A page is only ever told to follow a confirmed decision that stands.
+      if (await reviewLog.pending(decision.subjectId)) {
+        throw new Error('draftPageUpdate: finish the review before drafting a correction');
+      }
       if (decision.status !== 'confirmed' || !isCurrent(decision)) {
         throw new Error(`draftPageUpdate: decision ${decision.id} is not confirmed and current`);
       }
@@ -557,10 +556,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
 
     async getDecisionsForContent(input) {
       const { ari } = ACTION_SCHEMAS.getDecisionsForContent.input.parse(input);
-      const { decisions, unverified } = await statesOfContent(ari);
+      const { decisions, unverified, view } = await statesOfContent(ari);
       const items = await Promise.all(
         decisions.map(async (decision) => {
-          const state = await stateOf(decision);
+          const state = await stateOf(decision, view.decision);
           return {
             subject: await subjectOf(decision),
             decision,
@@ -582,6 +581,8 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
       const { query, limit } = ACTION_SCHEMAS.listSubjects.input.parse(input);
       const wanted = normalizeAlias(query ?? '');
       const ledger = await repo.exportAll();
+      // One bulk read for the Map, regardless of how many subjects it lists.
+      const view = await committedView(repo, await reviewLog.unfinished());
       // Matched here over the whole ledger, not by a capped search: the cut to
       // `limit` must come after the access rules (re-audit R08: a search used
       // to take 200 matches by name first, then hide some).
@@ -593,12 +594,10 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
           )
         : null;
       // Only the matching subjects' sources need a permission check.
-      const visible = await visibleOnly(
-        canView,
-        matching ? ledger.decisions.filter((d) => matching.has(d.subjectId)) : ledger.decisions,
-      );
+      const candidates = matching ? ledger.decisions.filter((d) => matching.has(d.subjectId)) : ledger.decisions;
+      const visible = (await visibleOnly(canView, candidates)).map(view.decision);
       const visibleIds = new Set(visible.map((d) => d.id));
-      const edges = ledger.edges.filter((e) => visibleIds.has(e.fromId) && visibleIds.has(e.toId));
+      const edges = ledger.edges.filter((e) => view.showEdge(e) && visibleIds.has(e.fromId) && visibleIds.has(e.toId));
       const byId = new Map(visible.map((d) => [d.id, d]));
       const rivalled = new Set<string>();
       for (const e of edges) {
@@ -707,7 +706,9 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
           throw new Error('reviewDecision: finish the pending review first');
         }
         await finishReview(repo, reviewLog, pending, canView);
-        return await getDecision(decisionId);
+        const saved = await getDecision(decisionId);
+        // A historical log repair must not tell the Map the old winner stands today.
+        return fromMap && saved.validTo !== null ? null : saved;
       }
       return await settle(decisionId, rival?.id ?? null, verdict, reviewer);
     } finally {
