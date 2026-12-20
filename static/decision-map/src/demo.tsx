@@ -7,7 +7,7 @@ import type { DemoStatus } from '../../../src/ui/map-types';
 
 const NOTES = {
   exists:
-    'This site already has a Jira project LUMEN or a Confluence space LUMENENG, so nothing was created. Lore never changes existing projects or spaces.',
+    'This site already has a Jira project LUMEN or a Confluence space LUMENENG, maybe in the trash, so Lore stopped. Lore never changes existing projects or spaces. If you deleted an earlier demo, empty it from the Jira and Confluence trash, then try again.',
   forbidden:
     'You need permission to create Jira projects and Confluence spaces, and Lore must be installed in both. Ask a site admin to load the demo.',
 };

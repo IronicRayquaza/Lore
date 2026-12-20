@@ -74,6 +74,29 @@ export class ReplyError extends Error {
   }
 }
 
+/**
+ * A project or space key that is already held, by something that isn't ours
+ * or by an item in the trash. Lookups don't see trashed items, but Jira and
+ * Confluence still refuse their keys until the trash is emptied.
+ */
+export class KeyHeldError extends ReplyError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
+/** Turns "key already in use" refusals into KeyHeldError; other errors pass through. */
+async function claimKey<T>(what: string, make: () => Promise<T>): Promise<T> {
+  try {
+    return await make();
+  } catch (error) {
+    if (error instanceof ReplyError && error.status === 400 && /exist|in use|taken/i.test(error.message)) {
+      throw new KeyHeldError(`${what}: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
 /** The product calls the loader makes; injectable for tests. */
 export interface DemoClient {
   /** null when it doesn't exist, or this person can't see it. */
@@ -204,7 +227,17 @@ export async function getDemoStatus(deps: DemoDeps = liveDeps): Promise<DemoStat
   return statusOf(await deps.load(), deps);
 }
 
-const PROBLEMS: Partial<Record<number, DemoProblem>> = { 401: 'forbidden', 403: 'forbidden' };
+const PROBLEMS: Partial<Record<number, DemoProblem>> = { 401: 'forbidden', 403: 'forbidden', 409: 'exists' };
+
+/** What the page shows for a refused request; anything else is thrown on. */
+function stopped(error: unknown, state: DemoState | undefined, deps: DemoDeps): DemoStatus {
+  console.error('demo: stopped', error instanceof Error ? error.message : error);
+  if (!(error instanceof ReplyError)) throw error;
+  if (error.retryAfter) return statusOf(state, deps, { waitSeconds: error.retryAfter });
+  const problem = PROBLEMS[error.status];
+  if (!problem) throw error;
+  return statusOf(state, deps, { problem });
+}
 
 /** Does as much as fits in one call. The page calls again until the phase is "loaded". */
 export async function loadDemo(
@@ -218,7 +251,13 @@ export async function loadDemo(
   const { client, story } = deps;
   if (!saved) {
     // Never add to a project or space somebody already has.
-    const [project, space] = await Promise.all([client.project(story.project.key), client.space(story.space.key)]);
+    let found;
+    try {
+      found = await Promise.all([client.project(story.project.key), client.space(story.space.key)]);
+    } catch (error) {
+      return stopped(error, undefined, deps);
+    }
+    const [project, space] = found;
     if (project || space) return statusOf(undefined, deps, { problem: 'exists' });
   }
 
@@ -229,12 +268,7 @@ export async function loadDemo(
     await work(state, who, deps);
     return statusOf(state, deps);
   } catch (error) {
-    if (!(error instanceof ReplyError)) throw error;
-    if (error.retryAfter) return statusOf(state, deps, { waitSeconds: error.retryAfter });
-    console.error('demo: stopped', error.message);
-    const problem = PROBLEMS[error.status];
-    if (!problem) throw error;
-    return statusOf(state, deps, { problem });
+    return stopped(error, state, deps);
   } finally {
     state.busyUntil = 0;
     await deps.save(state);
@@ -253,9 +287,9 @@ async function work(
   // again. Only things with our marker count as ours.
   if (!state.issueTypeId) {
     let project = await client.project(story.project.key);
-    if (project && !isDemoText(project.description)) throw new Error('demo: the project key is taken');
+    if (project && !isDemoText(project.description)) throw new KeyHeldError('demo: the project key is taken');
     if (!project) {
-      await client.createProject(projectRequest(story.project, who.accountId));
+      await claimKey('create project', () => client.createProject(projectRequest(story.project, who.accountId)));
       project = await client.project(story.project.key);
     }
     const type = pickIssueType(project?.issueTypes ?? []);
@@ -266,8 +300,8 @@ async function work(
   if (!state.spaceId) {
     if (deps.now() >= stopAt) return;
     const space = await client.space(story.space.key);
-    if (space && !isDemoText(space.description)) throw new Error('demo: the space key is taken');
-    state.spaceId = (space ?? (await client.createSpace(spaceRequest(story.space)))).id;
+    if (space && !isDemoText(space.description)) throw new KeyHeldError('demo: the space key is taken');
+    state.spaceId = (space ?? (await claimKey('create space', () => client.createSpace(spaceRequest(story.space))))).id;
     await save(state);
   }
 

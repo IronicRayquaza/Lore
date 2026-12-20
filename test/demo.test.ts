@@ -123,6 +123,18 @@ describe('demo loader', () => {
     expect(site.made).toEqual([]);
   });
 
+  it('says the key is held when a trashed project still has it', async () => {
+    const site = fakeSite();
+    // Lookups can't see the trashed project, but Jira still refuses its key.
+    site.fail.next = new ReplyError(
+      'create project: HTTP 400 {"errors":{"projectKey":"A project with that project key already exists."}}',
+      400,
+    );
+    expect(await loadDemo(who, site.deps)).toMatchObject({ problem: 'exists', done: 0 });
+    expect(site.state().busyUntil).toBe(0);
+    expect((await site.finish()).status.phase).toBe('loaded');
+  });
+
   it('waits when rate limited, then carries on without repeating anything', async () => {
     const site = fakeSite({}, 800);
     await loadDemo(who, site.deps);
