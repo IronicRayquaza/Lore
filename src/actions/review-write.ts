@@ -66,6 +66,21 @@ export async function committedView(repo: LedgerRepo, plans: PendingReview[]) {
   };
 }
 
+/** Retry the reserved edge only. A lost reply may mean it already exists. */
+async function ensureReviewEdge(repo: LedgerRepo, plan: PendingReview) {
+  if (!plan.edgeTo) return;
+  const id = plan.edgesAdded[0];
+  const existing = (await repo.edgesTouching([plan.decisionId])).find((e) => e.id === id);
+  if (!existing) {
+    await repo.addEdge({
+      fromId: plan.decisionId, toId: plan.edgeTo, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1,
+    }, id);
+  } else if (existing.type !== 'SUPERSEDES' || existing.fromId !== plan.decisionId ||
+    existing.toId !== plan.edgeTo || existing.classifiedBy !== 'human') {
+    throw new Error('reviewDecision: decision changed during review');
+  }
+}
+
 /** Resume only the intended changes, even when a write succeeded but its reply was lost. */
 export async function finishReview(repo: LedgerRepo, log: ReviewLog, plan: PendingReview, canView: CanView) {
   const ids = plan.before.map((d) => d.id);
@@ -83,12 +98,10 @@ export async function finishReview(repo: LedgerRepo, log: ReviewLog, plan: Pendi
     replaced = true;
   }
   if (replaced) {
-    // Only the log may be missing. Never replay stale writes over reconciliation.
+    // Only finish the historical link and log. Never reopen the winner.
     const complete = plan.after.every((d) => d.id === plan.decisionId || matches(current.get(d.id)!, d));
-    const edges = await repo.edgesTouching([plan.decisionId]);
-    if (!complete || !plan.edgesAdded.every((id) => edges.some((e) => e.id === id))) {
-      throw new Error('reviewDecision: decision changed during review');
-    }
+    if (!complete) throw new Error('reviewDecision: decision changed during review');
+    await ensureReviewEdge(repo, plan);
     await log.append(plan);
     return;
   }
@@ -98,15 +111,7 @@ export async function finishReview(repo: LedgerRepo, log: ReviewLog, plan: Pendi
     if (d.status !== target.status) await repo.setStatus(target.id, target.status);
     if (target.validTo && d.validTo === null) await repo.closeValidity(target.id, target.validTo);
   }
-  if (plan.edgeTo) {
-    const edgeId = plan.edgesAdded[0];
-    const exists = (await repo.edgesTouching([plan.decisionId])).some((e) => e.id === edgeId);
-    if (!exists) {
-      await repo.addEdge({
-        fromId: plan.decisionId, toId: plan.edgeTo, type: 'SUPERSEDES', classifiedBy: 'human', confidence: 1,
-      }, edgeId);
-    }
-  }
+  await ensureReviewEdge(repo, plan);
   const saved = new Map((await repo.getDecisions(ids)).map((d) => [d.id, d]));
   for (const target of plan.after) {
     const d = saved.get(target.id);

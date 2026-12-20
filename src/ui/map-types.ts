@@ -67,6 +67,7 @@ export interface ReviewOutcome {
 
 /** The note for a stale page, as a draft or as the posted comment. */
 export interface PageUpdate {
+  previewId: string;
   draft: string;
   posted: boolean;
   commentUrl: string | null;

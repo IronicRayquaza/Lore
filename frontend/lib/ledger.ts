@@ -1,5 +1,5 @@
 import raw from '../data/ledger.json';
-import { mentionsAny, statementsAbout, usedWords } from './plan-reading';
+import { mentionsAny, requestRateKeys, statementsAbout, usedWords } from './plan-reading';
 
 export type State = 'current' | 'superseded' | 'contested' | 'review' | 'rejected';
 export type Relation = 'new' | 'supersedes' | 'refines' | 'reaffirms' | 'contradicts';
@@ -37,7 +37,9 @@ export interface Subject {
   review: boolean;
 }
 
-export const DECISIONS = raw as Decision[];
+export const DECISIONS = (raw as Decision[]).map((d) => ({
+  ...d, keywords: requestRateKeys(d.choice) ?? d.keywords,
+}));
 
 /** The sample decision that Lore "isn't sure about". */
 const UNSURE = 'release-holiday';
@@ -69,7 +71,7 @@ function show(decision: Decision, choices: Choices): Shown {
   if (rival) {
     if (choices[rival.id] === 'keep') {
       const until = time(rival.date) > time(decision.date) ? rival.date : null;
-      return { ...decision, state: 'superseded', until };
+      return { ...decision, state: until ? 'superseded' : 'rejected', until };
     }
     return { ...decision, state: choices[decision.id] === 'keep' ? 'current' : 'contested', until: null };
   }

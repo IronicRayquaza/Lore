@@ -8,7 +8,7 @@ import { allowAll, type CanView } from '../src/actions/visibility';
 import { LedgerRepo, type NewDecision } from '../src/ledger/repo';
 import { applyLabels } from '../src/resolve/supersede';
 import { createSqliteExecutor } from './helpers/sqlite-executor';
-import { createMockActions } from '../src/agent/mock';
+import { createMockActions, MOCK_IDS } from '../src/agent/mock';
 import { createSeedLedger } from '../src/agent/mock/seed-ledger';
 import { checkPlan } from '../frontend/lib/ledger';
 
@@ -1172,5 +1172,202 @@ describe('Decision Map review recovery', () => {
     await expect(restricted.reviewDecision({ decisionId: proposal.id, verdict: 'confirm' })).rejects.toThrow(/not visible/);
     expect(reviewLog.entries).toHaveLength(0);
     await retryAndUndo();
+  });
+});
+
+describe('rate limits after review', () => {
+  it.each([
+    [100, 100, 'agrees'],
+    [100, 600, 'no match'],
+    [100, 900, 'no match'],
+    [600, 100, 'conflicts'],
+    [600, 600, 'agrees'],
+    [600, 900, 'no match'],
+  ] as const)('after keeping %i, check a plan for %i requests per minute', async (chosen, planned, expected) => {
+    const { review } = await import('../src/ui/review');
+    const repo = new LedgerRepo({ db: createSqliteExecutor() });
+    const subject = await repo.createSubject('public API rate limit');
+    const add = (choice: string, validFrom: string, status: 'confirmed' | 'proposed') =>
+      repo.insertDecision({
+        subjectId: subject.id, choice, validFrom, status, confidence: 0.95, ownerAri: null,
+        rationale: 'Partner quota', quote: choice,
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: 'API' },
+      });
+    // Exact choices and dates in seed/recorded/ledger.json.
+    const older = await add('100 requests per minute per customer', '2026-10-12T00:00:00.000Z', 'confirmed');
+    const newer = await add('600 requests a minute for every customer', '2026-12-03T00:00:00.000Z', 'proposed');
+    await repo.addEdge({ fromId: newer.id, toId: older.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.99 });
+    const actions = createLedgerActions(repo, {
+      ...reviewing(), canView: allowAll, blast: async () => ({ items: [], incomplete: false }),
+    });
+    const winner = chosen === 600 ? newer : older;
+    await review(winner.id, 'confirm', actions, async () => new Map());
+    const answer = await actions.getCurrentDecision({ subject: subject.canonicalName });
+    expect(answer.current.map((d) => d.id)).toEqual([winner.id]);
+    const plan = 'Set the public API rate limit to ' + planned + ' requests per minute per customer.';
+    const site = checkPlan(plan, { ['rate-' + chosen]: 'keep' }).find((f) => f.subject === subject.canonicalName);
+    expect(site?.verdict).toBe(expected === 'agrees' ? 'fits' : expected === 'conflicts' ? 'replaced' : 'related');
+    for (const subjects of [undefined, [subject.canonicalName]]) {
+      const { findings } = await actions.checkConflicts({ plan, subjects });
+      const verdicts = findings.map((f) => f.verdict);
+      expect.soft(verdicts).toEqual(expected === 'no match' ? [] : [expected]);
+    }
+  });
+
+  it.each([
+    ['600 requests a minute', 'agrees', 'fits'],
+    ['600 requests/minute', 'agrees', 'fits'],
+    ['100 requests a minute', 'conflicts', 'replaced'],
+    ['600 requests per hour', null, 'related'],
+    ['1,600 requests per minute', null, 'related'],
+    ['900 requests per minute for 600 customers', null, 'related'],
+    ['600 requests per minute or 900 requests per minute', null, 'related'],
+    ['900 requests per minute, not 600 requests per minute', null, 'related'],
+  ] as const)('checks the whole rate in the ledger, sample and playground for %s', async (rate, verdict, site) => {
+    const { actions, ids } = await ledger();
+    const mock = createMockActions();
+    const plan = 'Set the public API rate limit to ' + rate + '.';
+    for (const [layer, decisionId] of [[actions, ids.r600.id], [mock, MOCK_IDS.rateLimit600]] as const) {
+      await layer.reviewDecision({ decisionId, verdict: 'confirm' });
+      const { findings } = await layer.checkConflicts({ plan });
+      expect.soft(findings.map((f) => f.verdict)).toEqual(verdict ? [verdict] : []);
+    }
+    expect(checkPlan(plan, { 'rate-600': 'keep' })[0]?.verdict).toBe(site);
+  });
+});
+
+describe('posting a reviewed correction', () => {
+  async function correction(canView: CanView = allowAll) {
+    const { updatePage } = await import('../src/ui/review');
+    const { repo, ids } = await ledger();
+    const postPageComment = vi.fn(async () => ({ url: null }));
+    const pageVersion = vi.fn(async () => 1);
+    const actions = createLedgerActions(repo, { ...reviewing(), canView, postPageComment, pageVersion });
+    const request = { subject: 'session storage', decisionId: ids.postgres.id, pageAri: PAGE };
+    const call = (post: boolean, previewId?: string) =>
+      updatePage({ ...request, post, previewId }, actions, false, async () => repo.pageRevisions([PAGE]));
+    const change = async (relation: 'SUPERSEDES' | 'CONTRADICTS') => {
+      const next = await repo.insertDecision({
+        subjectId: ids.sessions.id, choice: 'DynamoDB', rationale: 'r', quote: 'Use DynamoDB.',
+        status: 'confirmed', validFrom: '2026-12-18T00:00:00.000Z', confidence: 0.99, ownerAri: null,
+        source: { ari: COMMENT + '1', containerAri: ISSUE, kind: 'jira-comment', version: null, url: 'https://x/browse/L-3', title: 'L-3' },
+      });
+      await applyLabels(repo, next, [ids.redis], [{ existingId: ids.redis.id, relation, confidence: 0.99 }]);
+    };
+    return { call, change, postPageComment, actions, repo, ids, pageVersion };
+  }
+
+  it('requires a new preview when the replacement changed between clicks', async () => {
+    const { call, change, postPageComment } = await correction();
+    const first = await call(false);
+    expect(first?.draft).toContain('Redis');
+    expect(postPageComment).not.toHaveBeenCalled();
+    await change('SUPERSEDES');
+    const fresh = await call(true, first?.previewId);
+    expect(fresh?.draft).toContain('DynamoDB');
+    expect(fresh?.posted).toBe(false);
+    expect(postPageComment).not.toHaveBeenCalled();
+    expect((await call(true, fresh?.previewId))?.posted).toBe(true);
+    expect(postPageComment).toHaveBeenCalledExactlyOnceWith('1', draftToStorage(fresh!.draft));
+  });
+
+  it('requires an approved preview and a checked revision even when the draft stays identical', async () => {
+    const { call, repo, ids, postPageComment, pageVersion } = await correction();
+    const first = await call(true);
+    expect(first?.posted).toBe(false);
+    pageVersion.mockResolvedValue(2);
+    await expect(call(true, first?.previewId)).rejects.toThrow(/version/);
+    await repo.addSource(ids.postgres.id, { ...ids.postgres.sources[0], version: 2 });
+    await repo.recordPageRevision(PAGE, 2, 'stated');
+    const refreshed = await call(true, first?.previewId);
+    expect(refreshed).toMatchObject({ draft: first?.draft, posted: false });
+    expect(refreshed?.previewId).not.toBe(first?.previewId);
+    expect(postPageComment).not.toHaveBeenCalled();
+    expect((await call(true, refreshed?.previewId))?.posted).toBe(true);
+    expect(postPageComment).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the winner after waiting for Confluence', async () => {
+    const { call, change, pageVersion, postPageComment } = await correction();
+    const preview = await call(false);
+    pageVersion.mockImplementationOnce(async () => {
+      await change('SUPERSEDES');
+      return 1;
+    });
+    await expect(call(true, preview?.previewId)).rejects.toThrow(/current/);
+    expect(postPageComment).not.toHaveBeenCalled();
+  });
+
+  it('rechecks access to the decision source on the second click', async () => {
+    let allowed = true;
+    const { call, postPageComment } = await correction(async (ari) => allowed || ari !== COMMENT);
+    const preview = await call(false);
+    expect(preview?.draft).toContain('Redis');
+    allowed = false;
+    expect(await call(true, preview?.previewId)).toBeNull();
+    expect(postPageComment).not.toHaveBeenCalled();
+  });
+
+  it('blocks posting even if the viewer cannot see the new rival', async () => {
+    const { call, change, postPageComment } = await correction(async (ari) => ari !== COMMENT + '1');
+    const first = await call(false);
+    await change('CONTRADICTS');
+    await expect(call(true, first?.previewId)).rejects.toThrow('draftPageUpdate: decision is unresolved');
+    expect(postPageComment).not.toHaveBeenCalled();
+  });
+
+  it('does not present a disputed replacement as a settled correction', async () => {
+    const { call, change, postPageComment, actions, ids } = await correction();
+    const first = await call(false);
+    await change('CONTRADICTS');
+    expect((await actions.getCurrentDecision({ subject: 'session storage' })).contested).toBe(true);
+    expect(await call(false)).toBeNull();
+    expect(await call(true, first?.previewId)).toBeNull();
+    await expect(actions.draftPageUpdate({ decisionId: ids.redis.id, pageAri: PAGE })).rejects.toThrow(/unresolved/);
+    expect(postPageComment).not.toHaveBeenCalled();
+  });
+});
+
+describe('recovering a historical review', () => {
+  it.each([false, true])('recovers a missing review edge after the winner is itself replaced (lost reply: %s)', async (lostReply) => {
+    const { review, getReviewQueue } = await import('../src/ui/review');
+    const { repo, ids } = await ledger();
+    const deps = { ...reviewing(), canView: allowAll };
+    const confirm = (reviewer: string) =>
+      review(ids.r600.id, 'confirm', createLedgerActions(repo, { ...deps, reviewer }), async () => new Map());
+    const insert = repo.addEdge.bind(repo);
+    const addEdge = vi.spyOn(repo, 'addEdge').mockRejectedValueOnce(new Error('write timeout'));
+    await expect(confirm(deps.reviewer)).rejects.toThrow('write timeout');
+    const reservedId = (await deps.reviewLog.pending(ids.rate.id))?.edgesAdded[0];
+    expect(reservedId).toBeDefined();
+    const latest = await repo.insertDecision({
+      subjectId: ids.rate.id, choice: '900 requests per minute', rationale: 'r', quote: 'Use 900 instead.',
+      ownerAri: null, confidence: 0.95, status: 'confirmed', validFrom: '2026-12-18T00:00:00.000Z',
+      source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'ADR-001' },
+    });
+    const winner = (await repo.getDecision(ids.r600.id))!;
+    await applyLabels(repo, latest, [winner], [{ existingId: winner.id, relation: 'SUPERSEDES', confidence: 0.99 }]);
+    const layer = createLedgerActions(repo, deps);
+    const current = async () => (await layer.getCurrentDecision({ subject: ids.rate.canonicalName })).current.map((d) => d.id);
+    expect(await current()).toEqual([latest.id]);
+    if (lostReply) {
+      addEdge.mockImplementationOnce(async (input, id) => {
+        await insert(input, id);
+        throw new Error('lost reply');
+      });
+      await expect(confirm('acct-ben')).rejects.toThrow('lost reply');
+      expect(await current()).toEqual([latest.id]);
+      expect(deps.reviewLog.entries).toHaveLength(0);
+    }
+    await confirm('acct-ben');
+    expect(await current()).toEqual([latest.id]);
+    expect((await repo.current(ids.rate.id)).map((d) => d.id)).toEqual([latest.id]);
+    const human = (await repo.timeline(ids.rate.id)).edges.filter((e) => e.classifiedBy === 'human');
+    expect(human).toMatchObject([{ id: reservedId, fromId: winner.id, toId: ids.r100.id, type: 'SUPERSEDES' }]);
+    expect(deps.reviewLog.entries).toMatchObject([
+      { reviewer: deps.reviewer, decisionId: winner.id, verdict: 'confirm', edgesAdded: [reservedId] },
+    ]);
+    expect(await deps.reviewLog.pending(ids.rate.id)).toBeUndefined();
+    expect((await getReviewQueue(layer)).entries.some((e) => e.decision.id === winner.id)).toBe(false);
   });
 });

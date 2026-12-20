@@ -5,6 +5,7 @@ import type Resolver from '@forge/resolver';
 import { z } from 'zod';
 import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
 import { createLedgerActions, pageStates, type MapReviewActions } from '../actions';
+import { pagePreviewId } from '../actions/confluence';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { SAMPLE, actions } from '../agent/actions';
 import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
@@ -58,6 +59,9 @@ export function replacementOf(decision: Decision, { decisions, edges }: History)
 export function stalePagesOf(decision: Decision, history: History, revisions: Revisions = new Map()): StalePage[] {
   const standing = replacementOf(decision, history);
   if (decision.validTo === null || decision.status === 'rejected' || standing?.status !== 'confirmed') return [];
+  const open = new Set(history.decisions.filter(isCurrent).map((d) => d.id));
+  if (history.edges.some((e) => e.type === 'CONTRADICTS' &&
+    ((e.fromId === standing.id && open.has(e.toId)) || (e.toId === standing.id && open.has(e.fromId))))) return [];
   const upToDate = new Set(standing.sources.map((s) => s.ari));
   const onPage = (ari: string) =>
     history.decisions.filter(
@@ -137,8 +141,8 @@ export async function review(
  * what stands instead is worked out here.
  */
 export async function updatePage(
-  input: { subject: string; decisionId: string; pageAri: string; post: boolean },
-  layer: PrecedentActions = actions,
+  input: { subject: string; decisionId: string; pageAri: string; post: boolean; previewId?: string },
+  layer: ReviewLayer = actions,
   sample = SAMPLE,
   revisionsOf: LoadRevisions = loadRevisions,
 ): Promise<PageUpdate | null> {
@@ -150,8 +154,16 @@ export async function updatePage(
   if (!stalePagesOf(stale, history, revisions).some((p) => p.ari === input.pageAri)) return null;
   // Sample data never reaches a real page, so don't claim that it did.
   const post = input.post && !sample;
-  const result = await layer.draftPageUpdate({ decisionId: standing.id, pageAri: input.pageAri, post });
-  return { draft: result.draft, posted: result.posted, commentUrl: result.commentUrl };
+  const request = { decisionId: standing.id, pageAri: input.pageAri, post };
+  if (layer.pageUpdateForMap) {
+    return layer.pageUpdateForMap({ ...request, staleId: stale.id, previewId: input.previewId });
+  }
+  // In-memory sample actions have no Confluence version or real comment writer.
+  const preview = await layer.draftPageUpdate({ ...request, post: false });
+  const version = revisions.get(input.pageAri)?.version ?? 0;
+  const previewId = pagePreviewId(input.pageAri, version, stale.id, standing.id, preview.draft);
+  const result = post && previewId === input.previewId ? await layer.draftPageUpdate(request) : preview;
+  return { draft: result.draft, posted: result.posted, commentUrl: result.commentUrl, previewId };
 }
 
 const ReviewPayload = z.object({ decisionId: Id, verdict: z.enum(['confirm', 'reject']) });
@@ -159,6 +171,7 @@ const PagePayload = z.object({
   subject: z.string().trim().min(1).max(255),
   decisionId: Id,
   pageAri: z.string().max(255),
+  previewId: z.string().length(64).optional(),
 });
 
 export function defineReview(resolver: Resolver): void {

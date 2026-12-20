@@ -23,12 +23,23 @@ export const PageUpdate = ({ subject, decisionId, page, sample }: Props) => {
     setBusy(true);
     setProblem(null);
     try {
-      const found: unknown = await invoke<Update | null>(resolver, { subject, decisionId, pageAri: page.ari });
+      const found: unknown = await invoke<Update | null>(resolver, {
+        subject, decisionId, pageAri: page.ari, previewId: update?.previewId,
+      });
       // A resolver's null can arrive as undefined or {}: only a real draft counts.
-      if (typeof found === 'object' && found !== null && 'draft' in found) setUpdate(found as Update);
-      else setProblem('This page no longer needs an update.');
+      if (typeof found === 'object' && found !== null && 'draft' in found) {
+        const next = found as Update;
+        setUpdate(next);
+        if (resolver === 'postPageUpdate' && !next.posted) {
+          setProblem('The page or decision changed. Review the new draft before posting.');
+        }
+      } else {
+        setUpdate(null);
+        setProblem('This page no longer needs an update or the decision is unresolved.');
+      }
     } catch (error) {
       console.error(`${resolver} failed`, error);
+      setUpdate(null);
       setProblem(failed);
     }
     setBusy(false);

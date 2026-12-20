@@ -19,6 +19,8 @@ import {
   type ActionName,
   type Decision,
   type DecisionState,
+  type DraftPageUpdateInput,
+  type DraftPageUpdateOutput,
   type Edge,
   type PrecedentActions,
   type ReviewDecisionInput,
@@ -28,14 +30,15 @@ import { blastRadius, type BlastResult } from '../graph/blast';
 import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
-import { draftToStorage, postPageCommentAsUser, type PostPageComment } from './confluence';
-import { mentionsAny, statementsAbout, usedWords } from './plan-reading';
+import { draftToStorage, pagePreviewId, pageVersionAsUser, postPageCommentAsUser, type PostPageComment } from './confluence';
+import { mentionsAny, requestRateKeys, statementsAbout, usedWords } from './plan-reading';
 import { kvsReviewLock, kvsReviewLog, type ReviewLock, type ReviewLog } from './review-log';
 import { committedView, disputeKey, finishReview, planReview } from './review-write';
 import { canSee, checkVisible, createUserCanView, seenAs, visibleOnly, type CanView } from './visibility';
 
 export interface LedgerActionDeps {
   postPageComment?: PostPageComment;
+  pageVersion?: (pageId: string) => Promise<number>;
   /** Who is looking: decisions are shown only if their source can be opened. */
   canView?: CanView;
   /** What a superseded decision puts at risk (T19). */
@@ -134,6 +137,8 @@ export function subjectWords(s: Subject): string[] {
  * may not.
  */
 function choiceKeys(d: Decision, subjectKeys: string[], named: boolean): string[] {
+  const rates = requestRateKeys(d.choice);
+  if (rates) return rates;
   const keys = new Set(subjectKeys.map(singular));
   const all = choiceWords(d.choice);
   const own = all.filter((w) => telling(w) && !keys.has(singular(w)));
@@ -267,8 +272,11 @@ export const fromPage = (d: Decision, ari: string) => d.sources.some((s) => s.ar
 /** Subjects looked up per plan without being named in it. */
 const MAX_UNNAMED = 15;
 
+type MapCorrection = { staleId: string; previewId?: string };
+
 /** Internal Map helpers keep busy/stale outcomes out of the public contract. */
 export interface MapReviewActions {
+  pageUpdateForMap(input: DraftPageUpdateInput & MapCorrection): Promise<DraftPageUpdateOutput & { previewId: string }>;
   unfinishedReviews(): Promise<{ subject: Subject; decision: Decision; verdict: 'confirm' | 'reject' }[]>;
   reviewForMap(input: ReviewDecisionInput): Promise<Decision | null>;
 }
@@ -283,7 +291,7 @@ export function createLedgerActions(
   repo: LedgerRepo = new LedgerRepo(),
   deps: LedgerActionDeps = {},
 ): LedgerActions {
-  const names = [...Object.keys(ACTION_SCHEMAS), 'reviewForMap', 'unfinishedReviews'];
+  const names = [...Object.keys(ACTION_SCHEMAS), 'reviewForMap', 'unfinishedReviews', 'pageUpdateForMap'];
   return Object.fromEntries(
     names.map((name) => [
       name,
@@ -312,7 +320,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
     const revision = parseSourceAri(ari)?.kind === 'confluence-page' ? await repo.pageRevision(ari) : null;
     const visible = await visibleOnly(canView, await repo.decisionsForContent(ari));
     const view = await viewOf(visible.map((d) => d.subjectId));
-    return { ...pageStates(visible.map(view.decision), ari, revision), view };
+    return { ...pageStates(visible.map(view.decision), ari, revision), view, revision };
   };
   /**
    * A subject's decisions and edges the viewer can see. uncheckedCurrent: a
@@ -390,6 +398,59 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
   function isContested(decisions: Decision[], edges: Edge[]): boolean {
     const open = new Set(decisions.filter(isCurrent).map((d) => d.id));
     return edges.some((e) => e.type === 'CONTRADICTS' && open.has(e.fromId) && open.has(e.toId));
+  }
+
+  async function pageUpdate(input: DraftPageUpdateInput, map?: MapCorrection) {
+    const { decisionId, pageAri, post } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
+    const page = parseSourceAri(pageAri);
+    const state = page?.kind === 'confluence-page' ? await statesOfContent(pageAri) : null;
+    if (state?.unverified) {
+      throw new Error("draftPageUpdate: the latest version of this page couldn't be checked yet");
+    }
+    // A page edit can reach Confluence before its ingestion job runs. Resolve
+    // the decision after waiting for Confluence in case it changed meanwhile.
+    const version = map && page?.kind === 'confluence-page'
+      ? await (deps.pageVersion ?? pageVersionAsUser)(page.pageId) : null;
+    const decision = await getDecision(decisionId);
+    // A page is only ever told to follow a confirmed decision that stands.
+    if (await reviewLog.pending(decision.subjectId)) {
+      throw new Error('draftPageUpdate: finish the review before drafting a correction');
+    }
+    if (decision.status !== 'confirmed' || !isCurrent(decision)) {
+      throw new Error(`draftPageUpdate: decision ${decision.id} is not confirmed and current`);
+    }
+    if (state) {
+      const stale = state.decisions.find((d) => d.subjectId === decision.subjectId && d.id !== decision.id &&
+        d.validTo !== null && d.status !== 'rejected' && (!map || d.id === map.staleId));
+      if (!stale) {
+        throw new Error('draftPageUpdate: the page no longer states an older decision on this subject');
+      }
+      if (version !== null) {
+        const cited = stale.sources.filter((s) => s.ari === pageAri).map((s) => s.version ?? -1);
+        if (version !== Math.max(state.revision?.version ?? -1, ...cited)) {
+          throw new Error('draftPageUpdate: waiting for the latest page version');
+        }
+      }
+    }
+    // A hidden or unreadable rival must also prevent a settled correction.
+    const conflicts = (await repo.edgesTouching([decision.id])).filter((e) => e.type === 'CONTRADICTS');
+    const rivals = conflicts.map((e) => e.fromId === decision.id ? e.toId : e.fromId);
+    if ((await repo.getDecisions(rivals)).some(isCurrent)) {
+      throw new Error('draftPageUpdate: decision is unresolved');
+    }
+    const source = decision.sources.at(0);
+    const draft = [
+      `This page may be out of date on ${(await subjectOf(decision)).canonicalName}.`,
+      `Current decision (${decision.validFrom.slice(0, 10)}): ${decision.choice}.`,
+      `Why: ${decision.rationale || decision.quote}`,
+      ...(source ? [`Source: ${source.url}`] : []),
+    ].join('\n');
+    const previewId = map ? pagePreviewId(pageAri, version ?? -1, map.staleId, decision.id, draft) : '';
+    const preview = output('draftPageUpdate', { pageAri, draft, posted: false, commentUrl: null });
+    if (!post || (map && map.previewId !== previewId)) return { ...preview, previewId };
+    if (page?.kind !== 'confluence-page') throw new Error('draftPageUpdate: pageAri is not a Confluence page');
+    const { url } = await postPageComment(page.pageId, draftToStorage(draft));
+    return { ...preview, previewId, posted: true, commentUrl: url };
   }
 
   const actions: LedgerActions = {
@@ -520,38 +581,11 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
     },
 
     async draftPageUpdate(input) {
-      const { decisionId, pageAri, post } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
-      const decision = await getDecision(decisionId);
-      // A page is only ever told to follow a confirmed decision that stands.
-      if (await reviewLog.pending(decision.subjectId)) {
-        throw new Error('draftPageUpdate: finish the review before drafting a correction');
-      }
-      if (decision.status !== 'confirmed' || !isCurrent(decision)) {
-        throw new Error(`draftPageUpdate: decision ${decision.id} is not confirmed and current`);
-      }
-      // Only for a page whose latest version Lore checked and that still
-      // states an older decision on this subject (re-audit R05).
-      if (parseSourceAri(pageAri)?.kind === 'confluence-page') {
-        const { decisions: onPage, unverified } = await statesOfContent(pageAri);
-        if (unverified) {
-          throw new Error("draftPageUpdate: the latest version of this page couldn't be checked yet");
-        }
-        if (!onPage.some((d) => d.subjectId === decision.subjectId && d.id !== decision.id && d.validTo !== null)) {
-          throw new Error('draftPageUpdate: the page no longer states an older decision on this subject');
-        }
-      }
-      const source = decision.sources.at(0);
-      const draft = [
-        `This page may be out of date on ${(await subjectOf(decision)).canonicalName}.`,
-        `Current decision (${decision.validFrom.slice(0, 10)}): ${decision.choice}.`,
-        `Why: ${decision.rationale || decision.quote}`,
-        ...(source ? [`Source: ${source.url}`] : []),
-      ].join('\n');
-      if (!post) return output('draftPageUpdate', { pageAri, draft, posted: false, commentUrl: null });
-      const page = parseSourceAri(pageAri);
-      if (page?.kind !== 'confluence-page') throw new Error('draftPageUpdate: pageAri is not a Confluence page');
-      const { url } = await postPageComment(page.pageId, draftToStorage(draft));
-      return output('draftPageUpdate', { pageAri, draft, posted: true, commentUrl: url });
+      return output('draftPageUpdate', await pageUpdate(input));
+    },
+
+    pageUpdateForMap({ staleId, previewId, ...input }) {
+      return pageUpdate(input, { staleId, previewId });
     },
 
     async getDecisionsForContent(input) {

@@ -16,7 +16,7 @@ import {
   type Subject,
 } from '../../../packages/schema';
 import { MOCK_LEDGER, type MockLedger } from './fixtures';
-import { mentionsAny, statementsAbout, usedWords } from '../../actions/plan-reading';
+import { mentionsAny, requestRateKeys, statementsAbout, usedWords } from '../../actions/plan-reading';
 
 export { MOCK_IDS, issueAri, pageAri } from './fixtures';
 
@@ -45,6 +45,10 @@ function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
 /** A fresh mock with its own copy of the data. */
 export function createMockActions(options: MockOptions = {}): PrecedentActions {
   const ledger = structuredClone(options.ledger ?? MOCK_LEDGER);
+  for (const d of ledger.decisions) {
+    const rates = requestRateKeys(d.choice);
+    if (rates) ledger.keywords[d.id] = rates;
+  }
   const now = options.now ?? (() => new Date());
 
   // ---- Lookups ----
@@ -226,6 +230,9 @@ export function createMockActions(options: MockOptions = {}): PrecedentActions {
     async draftPageUpdate(input) {
       const { decisionId, pageAri, post } = ACTION_SCHEMAS.draftPageUpdate.input.parse(input);
       const decision = getDecision(decisionId);
+      if (!isCurrent(decision) || decision.status !== 'confirmed' || rivalOf(decision)) {
+        throw new Error('draftPageUpdate: decision is unresolved or no longer current');
+      }
       const source = decision.sources.at(0);
       const draft = [
         `This page may be out of date on ${subjectOf(decision).canonicalName}.`,

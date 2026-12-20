@@ -111,7 +111,8 @@ describe('page update', () => {
     const draft = await updatePage({ ...stale, post: false }, layer, false);
     expect(draft).toMatchObject({ posted: false, commentUrl: null });
     expect(draft?.draft).toContain('Redis for session storage');
-    expect(await updatePage({ ...stale, post: true }, layer, false)).toMatchObject({ posted: true });
+    expect(await updatePage({ ...stale, post: true }, layer, false)).toMatchObject({ posted: false });
+    expect(await updatePage({ ...stale, post: true, previewId: draft?.previewId }, layer, false)).toMatchObject({ posted: true });
   });
 
   it('never claims to post sample data', async () => {

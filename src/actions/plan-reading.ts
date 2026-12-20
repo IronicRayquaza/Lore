@@ -80,8 +80,23 @@ export function readUse(sentence: string, start: number, end: number): Use {
   return 'uses';
 }
 
+// Match the count and interval as one choice. Keep original offsets for readUse
+// so "from 100 requests a minute to ..." and negations still work.
+const RATE = /(?<![\w.,+-])(\d+)\s+requests?(?:\s*\/\s*|\s+(?:per|a|an|each|every)\s+)(second|minute|hour|day|week|month|year)s?\b/gi;
+const rateKey = (m: RegExpMatchArray) => m[1] + ' requests per ' + m[2].toLowerCase();
+
+export function requestRateKeys(choice: string): string[] | undefined {
+  if (!/\d+\s+requests?\b/i.test(choice)) return undefined;
+  // An unrecognised interval cannot be matched on "requests" alone.
+  return Array.from(choice.matchAll(RATE), rateKey);
+}
+
 /** Where a word appears, whole-word, case ignored. */
 export function findWord(text: string, word: string): { start: number; end: number }[] {
+  if (/^\d+ requests per /.test(word)) {
+    return [...text.matchAll(RATE)].filter((m) => rateKey(m) === word)
+      .map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  }
   const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'gi');
   return [...text.matchAll(re)].map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
