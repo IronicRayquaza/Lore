@@ -60,7 +60,8 @@ export function readUse(sentence: string, start: number, end: number): Use {
   if (ALTERNATIVE_BEFORE.test(sentence.slice(0, start)) || ALTERNATIVE_AFTER.test(sentence.slice(end))) return 'unsure';
   const { before, after } = clauseAround(sentence, start, end);
   const near = before.trim().split(/\s+/).slice(-LOOKBACK_WORDS).join(' ');
-  if (HISTORY.test(near)) return 'unsure';
+  if (HISTORY.test(near) || /\b(?:was|were)\s*$/i.test(before)) return 'unsure';
+  if (/\breplac(?:e|ing)\b/i.test(before) && /\bwith\b/i.test(after)) return 'leaves';
   // Only the words after the last "with", "to" or "by" speak about this choice:
   // in "replace Redis with Postgres", "replace" is about Redis.
   const targets = [...near.matchAll(TARGET)];
@@ -85,16 +86,54 @@ export function readUse(sentence: string, start: number, end: number): Use {
 const RATE = /(?<![\w.,+-])(\d+)\s+requests?(?:\s*\/\s*|\s+(?:per|a|an|each|every)\s+)(second|minute|hour|day|week|month|year)s?\b/gi;
 const rateKey = (m: RegExpMatchArray) => m[1] + ' requests per ' + m[2].toLowerCase();
 
-export function requestRateKeys(choice: string): string[] | undefined {
-  if (!/\d+\s+requests?\b/i.test(choice)) return undefined;
-  // An unrecognised interval cannot be matched on "requests" alone.
-  return Array.from(choice.matchAll(RATE), rateKey);
+const DURATION = /(?<![\w.,+-])(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[\s-]+(second|minute|hour|day|week|month|year)s?\b/gi;
+const NUMBERS = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+function durationKey(m: RegExpMatchArray) {
+  const value = NUMBERS.indexOf(m[1].toLowerCase());
+  return (value < 0 ? m[1] : value) + ' ' + m[2].toLowerCase();
+}
+
+// Preserve the explicit dimensions of a quota. A plan can omit the scope,
+// but a shared cap or a different principal cannot prove a per-customer cap.
+function quotaScope(text: string) {
+  if (/\b(?:global(?:ly)?|shared|in total|across all|combined)\b/i.test(text)) return 'global';
+  return /\b(?:per|for (?:each|every))[\s-]+(?!seconds?\b|minutes?\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b)([a-z]+)/i
+    .exec(text)?.[1].toLowerCase();
+}
+
+export function measurementKeys(choice: string, subject: string): string[] | undefined {
+  if (/\d+\s+requests?\b/i.test(choice)) {
+    const audience = /\b(public|internal|private)\b/i.exec(subject)?.[1].toLowerCase();
+    const scope = quotaScope(choice);
+    // Unrecognised or compound quotas cannot match on "requests" alone.
+    const rates = [...choice.matchAll(RATE)];
+    if (rates.length !== 1) return [];
+    return [[rateKey(rates[0]), audience, scope].join('|')];
+  }
+  const terms = Array.from(choice.matchAll(DURATION), durationKey);
+  if (terms.length) return terms.length === 1 ? terms : [];
+  return undefined;
+}
+
+function rateMatches(text: string, match: RegExpExecArray, key: string) {
+  const [rate, audience, scope] = key.split('|');
+  if (rateKey(match) !== rate) return false;
+  const { before, after } = clauseAround(text, match.index, match.index + match[0].length);
+  const clause = before.split(/\s+and\s+/i).at(-1) + match[0] + after.split(/\s+and\s+/i)[0];
+  const statedScope = quotaScope(clause);
+  if (scope && statedScope && statedScope !== scope) return false;
+  const statedAudience = /\b(public|internal|private)\b/i.exec(clause)?.[1].toLowerCase();
+  return !audience || !statedAudience || statedAudience === audience;
 }
 
 /** Where a word appears, whole-word, case ignored. */
 export function findWord(text: string, word: string): { start: number; end: number }[] {
   if (/^\d+ requests per /.test(word)) {
-    return [...text.matchAll(RATE)].filter((m) => rateKey(m) === word)
+    return [...text.matchAll(RATE)].filter((m) => rateMatches(text, m, word))
+      .map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  }
+  if (/^\d+ (?:second|minute|hour|day|week|month|year)$/.test(word)) {
+    return [...text.matchAll(DURATION)].filter((m) => durationKey(m) === word)
       .map((m) => ({ start: m.index, end: m.index + m[0].length }));
   }
   const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -105,13 +144,18 @@ export function findWord(text: string, word: string): { start: number; end: numb
 /** The words of a choice the plan uses, given the spellings to look for. */
 export function usedWords(sentence: string, words: string[], spellings: (w: string) => string[]): string[] {
   return words.filter((w) =>
-    spellings(w).some((form) => findWord(sentence, form).some(({ start, end }) => readUse(sentence, start, end) === 'uses')),
+    (w.includes(' ') ? [w] : spellings(w)).some((form) =>
+      findWord(sentence, form).some(({ start, end }) => readUse(sentence, start, end) === 'uses')),
   );
 }
 
 /** True when the sentence mentions any of the words, however it uses them. */
 export function mentionsAny(sentence: string, words: string[], spellings: (w: string) => string[]): boolean {
-  return words.some((w) => spellings(w).some((form) => findWord(sentence, form).length > 0));
+  // Even an unfamiliar value fills the subject's slot. Do not borrow a
+  // known number from the next sentence about a different job.
+  if (words.some((w) => w.includes(' requests per ')) && sentence.match(RATE)) return true;
+  if (words.some((w) => /^\d+ [a-z]+$/.test(w)) && sentence.match(DURATION)) return true;
+  return words.some((w) => (w.includes(' ') ? [w] : spellings(w)).some((form) => findWord(sentence, form).length > 0));
 }
 
 /** A purpose such as "for caching", excluding "for it", "for now", etc. */

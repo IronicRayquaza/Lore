@@ -149,29 +149,32 @@ export async function applyLabels(
   labels: PairLabel[],
 ): Promise<Applied> {
   const applied: Applied = { edges: [], closed: [], sentToReview: [] };
-  const review = async (d: Decision) => {
-    if (d.status === 'confirmed' && (await repo.setStatus(d.id, 'proposed'))) applied.sentToReview.push(d.id);
-  };
-
-  for (const label of labels) {
-    if (label.relation === 'UNRELATED') continue;
-    const other = existing.find((e) => e.id === label.existingId);
-    if (!other) continue;
-    const { later, earlier } = order(incoming, other);
+  const pairs = labels.flatMap(({ existingId, relation, confidence }) => {
+    const other = existing.find((e) => e.id === existingId);
+    if (!other || relation === 'UNRELATED') return [];
+    return [{ ...order(incoming, other), relation, confidence }];
+  });
+  // A single incoming decision can replace one choice but dispute another.
+  // Resolve its status across the entire batch before ending any validity.
+  const waiting = new Set<string>();
+  for (const { later, relation, confidence } of pairs) {
+    if (relation !== 'CONTRADICTS' && !(relation === 'SUPERSEDES' && confidence < SURE)) continue;
+    if (waiting.has(later.id)) continue;
+    waiting.add(later.id);
+    if (later.status === 'confirmed' && await repo.setStatus(later.id, 'proposed')) applied.sentToReview.push(later.id);
+  }
+  for (const { later, earlier, relation, confidence } of pairs) {
     applied.edges.push(
       await repo.addEdge({
         fromId: later.id,
         toId: earlier.id,
-        type: label.relation,
+        type: relation,
         classifiedBy: 'llm',
-        confidence: label.confidence,
+        confidence,
       }),
     );
-    const sure = label.confidence >= SURE;
-    if (label.relation === 'SUPERSEDES' && sure && later.status === 'confirmed') {
+    if (relation === 'SUPERSEDES' && later.status === 'confirmed' && !waiting.has(later.id)) {
       if (await repo.closeValidity(earlier.id, later.validFrom)) applied.closed.push(earlier.id);
-    } else if (label.relation === 'CONTRADICTS' || (label.relation === 'SUPERSEDES' && !sure)) {
-      await review(later);
     }
   }
   return applied;

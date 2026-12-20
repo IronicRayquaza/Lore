@@ -1371,3 +1371,163 @@ describe('recovering a historical review', () => {
     expect((await getReviewQueue(layer)).entries.some((e) => e.decision.id === winner.id)).toBe(false);
   });
 });
+
+describe('20 Dec follow-up: plan evidence', () => {
+  async function recordedPair(orders: boolean) {
+    const { review } = await import('../src/ui/review');
+    const { default: recorded } = await import('../seed/recorded/ledger.json');
+    const repo = new LedgerRepo({ db: createSqliteExecutor() });
+    const subject = orders
+      ? await repo.createSubject('how long we keep orders', ['order retention', 'keep orders'])
+      : await repo.createSubject('public API rate limit');
+    const add = (n: number, status: 'confirmed' | 'proposed') => {
+      const prefix = orders ? 'keep orders for ' + n + ' years' : n + ' requests';
+      const d = recorded.decisions.find((d) => d.choice.startsWith(prefix))!;
+      return repo.insertDecision({
+        subjectId: subject.id, choice: d.choice, validFrom: d.validFrom, rationale: d.rationale, quote: d.quote,
+        status, confidence: d.confidence, ownerAri: null,
+        source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 1, url: 'https://x/wiki/p/1', title: subject.canonicalName },
+      });
+    };
+    const older = await add(orders ? 7 : 100, 'confirmed');
+    const newer = await add(orders ? 2 : 600, 'proposed');
+    await repo.addEdge({ fromId: newer.id, toId: older.id, type: 'CONTRADICTS', classifiedBy: 'llm', confidence: 0.8 });
+    const layer = createLedgerActions(repo, {
+      ...reviewing(), canView: allowAll, blast: async () => ({ items: [], incomplete: false }),
+    });
+    return { older, newer, layer, subject, review };
+  }
+
+  it.each([
+    [7, '7 years', 'agrees'],
+    [7, '2 years', null],
+    [2, '2 years', 'agrees'],
+    [2, '7 years', 'conflicts'],
+    [2, '10 years', null],
+    [2, '2 days', null],
+    [2, 'two years', 'agrees'],
+    [2, '12 years', null],
+  ] as const)('kept %i years, check %s', async (kept, term, expected) => {
+    const { older, newer, layer, subject, review } = await recordedPair(true);
+    const chosen = kept === 7 ? older : newer;
+    await review(chosen.id, 'confirm', layer, async () => new Map());
+    const current = await layer.getCurrentDecision({ subject: subject.canonicalName });
+    expect(current.current.map((d) => d.id)).toEqual([chosen.id]);
+    const mock = createMockActions({ ledger: createSeedLedger() });
+    const decisionId = 'orders-' + kept + '-years';
+    await mock.reviewDecision({ decisionId, verdict: 'confirm' });
+    const plan = 'Keep orders for ' + term + '.';
+    for (const app of [layer, mock]) {
+      const { findings } = await app.checkConflicts({ plan });
+      expect.soft(findings.map((f) => f.verdict)).toEqual(expected ? [expected] : []);
+    }
+    const site = checkPlan(plan, { [decisionId]: 'keep' }).find((f) => f.subject === subject.canonicalName);
+    expect.soft(site?.verdict).toBe(expected === 'agrees' ? 'fits' : expected === 'conflicts' ? 'replaced' : 'related');
+  });
+
+  it.each([
+    ['Set the public API rate limit to 600 requests per minute per customer.', 'agrees'],
+    ['Set the public API rate limit to 600 requests per minute globally across all customers.', null],
+    ['Set the public API rate limit to 600 requests per minute per IP address.', null],
+    ['Replace the public API rate limit of 600 requests per minute with 900 requests per minute.', null],
+    ['Set the public API rate limit to 900 requests per minute and cap internal traffic at 600 requests per minute.', null],
+    ['Set the public API rate limit to 900 requests per minute. The backup worker sends 600 requests per minute.', null],
+    ['Set the public API rate limit to 900 requests per minute. Set the internal API rate limit to 600 requests per minute.', null],
+    ['The public API rate limit was 600 requests per minute but is now 900 requests per minute.', null],
+    ['The public API rate limit was 100 requests per minute but is now 600 requests per minute.', 'agrees'],
+  ] as const)('bind rates to scope and time: %s', async (plan, expected) => {
+    const { newer, layer, review } = await recordedPair(false);
+    await review(newer.id, 'confirm', layer, async () => new Map());
+    const mock = createMockActions({ ledger: createSeedLedger() });
+    await mock.reviewDecision({ decisionId: 'rate-600', verdict: 'confirm' });
+    for (const app of [layer, mock]) {
+      const { findings } = await app.checkConflicts({ plan });
+      expect.soft(findings.map((f) => f.verdict)).toEqual(expected ? [expected] : []);
+    }
+    expect.soft(checkPlan(plan, { 'rate-600': 'keep' })[0]?.verdict).toBe(expected ? 'fits' : 'related');
+  });
+});
+
+describe('20 Dec follow-up: overlapping reviews and reconciliation', () => {
+  const nextRate = (repo: LedgerRepo, subjectId: string) => repo.insertDecision({
+    subjectId, choice: '900 requests per minute', rationale: 'r', quote: 'Use 900 instead.',
+    ownerAri: null, confidence: 0.95, status: 'confirmed', validFrom: '2026-12-18T00:00:00.000Z',
+    source: { ari: PAGE, containerAri: PAGE, kind: 'confluence-page', version: 2, url: 'https://x/wiki/p/1', title: 'API' },
+  });
+
+  it('does not reject 600 when keeping 100 on the 900 card', async () => {
+    const { review, getReviewQueue } = await import('../src/ui/review');
+    const { repo, ids, actions } = await ledger();
+    const latest = await nextRate(repo, ids.rate.id);
+    await applyLabels(repo, latest, [ids.r100], [{ existingId: ids.r100.id, relation: 'CONTRADICTS', confidence: 0.99 }]);
+    const queue = await getReviewQueue(actions);
+    const card = queue.entries.find((e) => e.decision.id === latest.id)!;
+    expect(card.conflictsWith?.id).toBe(ids.r100.id);
+    const keep = (rivalId?: string) => review(ids.r100.id, 'confirm', actions, async () => new Map(), {
+      rivalId, resume: false, replaces: [],
+    });
+    expect.soft(await keep()).toBeNull(); // ambiguous legacy tab
+    const result = await keep(latest.id);
+    expect(result?.dropped.map((d) => d.decision.id)).toEqual([latest.id]);
+    expect(await keep(latest.id)).toBeNull(); // stale tab must not target the remaining card
+    expect((await repo.getDecision(ids.r600.id))?.status).toBe('proposed');
+    expect((await keep(ids.r600.id))?.dropped.map((d) => d.decision.id)).toEqual([ids.r600.id]);
+  });
+
+  it.each([true, false])('a proposed replacement cannot close 100 (reverse labels: %s)', async (reverse) => {
+    const { getReviewQueue } = await import('../src/ui/review');
+    const { repo, ids, actions } = await ledger();
+    const latest = await nextRate(repo, ids.rate.id);
+    const labels = [
+      { existingId: ids.r100.id, relation: 'SUPERSEDES' as const, confidence: 0.99 },
+      { existingId: ids.r600.id, relation: 'CONTRADICTS' as const, confidence: 0.99 },
+    ];
+    await applyLabels(repo, latest, [ids.r100, ids.r600], reverse ? labels.reverse() : labels);
+    expect((await repo.getDecision(latest.id))?.status).toBe('proposed');
+    expect((await repo.getDecision(ids.r100.id))?.validTo).toBeNull();
+    const card = (await getReviewQueue(actions)).entries.find((e) => e.decision.id === latest.id);
+    expect(card?.replaces.map((d) => d.id)).toEqual([ids.r100.id]);
+    const click = { decisionId: latest.id, rivalId: ids.r600.id, verdict: 'confirm' as const, resume: false };
+    expect(await actions.reviewForMap({ ...click, replaces: [] })).toBeNull();
+    expect((await repo.getDecision(ids.r100.id))?.validTo).toBeNull();
+    expect(await actions.reviewForMap({ ...click, replaces: [ids.r100.id] })).toMatchObject({ id: latest.id });
+    expect((await repo.current(ids.rate.id)).map((d) => d.id)).toEqual([latest.id]);
+  });
+
+  it.each([false, true])('retry after the first close failed (900 supersedes both: %s)', async (both) => {
+    const { review, getReviewQueue } = await import('../src/ui/review');
+    const { reconcileSubject } = await import('../src/resolve/reconcile');
+    const { fakeBudget } = await import('./helpers/fake-budget');
+    const { repo, ids } = await ledger();
+    const deps = { ...reviewing(), canView: allowAll, blast: async () => ({ items: [], incomplete: false }) };
+    const layer = createLedgerActions(repo, deps);
+    const confirm = () => review(ids.r600.id, 'confirm', layer, async () => new Map());
+    vi.spyOn(repo, 'closeValidity').mockRejectedValueOnce(new Error('write timeout'));
+    await expect(confirm()).rejects.toThrow('write timeout');
+    const latest = await nextRate(repo, ids.rate.id);
+    await reconcileSubject(ids.rate.id, {
+      repo, budget: fakeBudget(),
+      classify: async (_name, _incoming, existing) => ({
+        tokens: 0,
+        labels: existing.filter((d) => both || d.id === ids.r600.id)
+          .map((d) => ({ existingId: d.id, relation: 'SUPERSEDES' as const, confidence: 0.99 })),
+      }),
+    });
+    const approved = [];
+    for (const n of [100, 900]) {
+      const { findings } = await layer.checkConflicts({ plan: 'Set the public API rate limit to ' + n + ' requests per minute.' });
+      if (findings.some((f) => f.verdict === 'agrees')) approved.push(n);
+    }
+    expect.soft(approved.length).toBeLessThan(2);
+    await confirm();
+    expect((await repo.current(ids.rate.id)).map((d) => d.id)).toEqual([latest.id]);
+    expect((await repo.getDecision(ids.r100.id))?.validTo).toBe(both ? latest.validFrom : ids.r600.validFrom);
+    expect(deps.reviewLog.entries).toMatchObject([{ reviewer: deps.reviewer, decisionId: ids.r600.id }]);
+    expect((await repo.getDecision(latest.id))?.validTo).toBeNull();
+    expect(await deps.reviewLog.pending(ids.rate.id)).toBeUndefined();
+    expect((await getReviewQueue(layer)).entries.some((e) => e.resume && e.decision.id === ids.r600.id)).toBe(false);
+    await undoReviews(repo, deps.reviewLog);
+    expect((await repo.getDecision(ids.r600.id))?.validTo).toBe(latest.validFrom);
+    if (both) expect((await repo.getDecision(ids.r100.id))?.validTo).toBe(latest.validFrom);
+  });
+});

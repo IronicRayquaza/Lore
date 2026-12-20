@@ -41,14 +41,20 @@ const Entry = ({ entry, onDone, refresh }: { entry: ReviewEntry; refresh: () => 
   /** The button that was pressed, as "decision verdict". */
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const affected = (id: string) => id === decision.id ? replaces : entry.rivalReplaces ?? [];
 
   const decide = async (decisionId: string, verdict: Verdict) => {
     setBusy(`${decisionId} ${verdict}`);
     setFailed(false);
     try {
-      const reply: unknown = await invoke<ReviewOutcome | null>('reviewDecision', { decisionId, verdict });
+      const rivalId = conflictsWith && (decisionId === decision.id ? conflictsWith.id : decision.id);
+      const reply: unknown = await invoke<ReviewOutcome | null>('reviewDecision', {
+        decisionId, verdict, rivalId, resume: !!entry.resume,
+        replaces: affected(decisionId).map((d) => d.id),
+      });
       // A resolver's null can arrive as undefined or {}: only a real outcome counts.
       onDone(isOutcome(reply) ? reply : null);
+      setBusy(null);
     } catch (error) {
       console.error('review failed', error);
       setFailed(true);
@@ -91,6 +97,9 @@ const Entry = ({ entry, onDone, refresh }: { entry: ReviewEntry; refresh: () => 
             <div className="sides">
               {sides.map((d) => (
                 <Side key={d.id} decision={d}>
+                  {affected(d.id).length > 0 && (
+                    <p>Keeping this also replaces <strong>{affected(d.id).map((old) => sentence(old.choice)).join(', ')}</strong>.</p>
+                  )}
                   <div className="actions">{button(d, 'confirm', 'Keep this one')}</div>
                 </Side>
               ))}
@@ -156,7 +165,8 @@ export const Review = ({ queue, sample, onReviewed }: Props) => {
   const [gone, setGone] = useState<{ subject: string; now: string[] | null } | null>(null);
 
   const done = (entry: ReviewEntry, outcome: ReviewOutcome | null) => {
-    setAnswered((ids) => [...ids, entry.decision.id]);
+    // The sample can be served by a fresh in-memory ledger on refresh.
+    if (sample && outcome) setAnswered((ids) => [...ids, entry.decision.id]);
     if (outcome) {
       setGone(null);
       setOutcomes((all) => [outcome, ...all]);
@@ -183,8 +193,8 @@ export const Review = ({ queue, sample, onReviewed }: Props) => {
       <p className="quiet">Decisions that need a person, oldest first</p>
       <div className="outcomes" role="status">
         {gone && (
-          <SectionMessage title={`Already reviewed: ${sentence(gone.subject)}`}>
-            <p>Someone else settled this first, so your answer wasn&apos;t saved.</p>
+          <SectionMessage title={`Review changed: ${sentence(gone.subject)}`}>
+            <p>The original review is no longer pending. The queue has been refreshed.</p>
             {gone.now && (
               <p>
                 {gone.now.length === 0 ? (
@@ -198,8 +208,8 @@ export const Review = ({ queue, sample, onReviewed }: Props) => {
             )}
           </SectionMessage>
         )}
-        {outcomes.map((o) => (
-          <Outcome key={o.decision.id} outcome={o} sample={sample} />
+        {outcomes.map((o, i) => (
+          <Outcome key={outcomes.length - i} outcome={o} sample={sample} />
         ))}
       </div>
       {queue.status === 'loading' && <Loading label="Loading the review queue" />}
@@ -207,7 +217,7 @@ export const Review = ({ queue, sample, onReviewed }: Props) => {
       {queue.status === 'ready' && entries.length === 0 && <p>Nothing is waiting for review.</p>}
       <ul className="queue">
         {entries.map((e) => (
-          <Entry key={e.decision.id} entry={e} refresh={onReviewed} onDone={(outcome) => done(e, outcome)} />
+          <Entry key={JSON.stringify([e.decision.id, e.conflictsWith?.id, e.resume])} entry={e} refresh={onReviewed} onDone={(outcome) => done(e, outcome)} />
         ))}
       </ul>
     </main>

@@ -1,5 +1,5 @@
 import raw from '../data/ledger.json';
-import { mentionsAny, requestRateKeys, statementsAbout, usedWords } from './plan-reading';
+import { measurementKeys, mentionsAny, statementsAbout, usedWords } from './plan-reading';
 
 export type State = 'current' | 'superseded' | 'contested' | 'review' | 'rejected';
 export type Relation = 'new' | 'supersedes' | 'refines' | 'reaffirms' | 'contradicts';
@@ -38,7 +38,7 @@ export interface Subject {
 }
 
 export const DECISIONS = (raw as Decision[]).map((d) => ({
-  ...d, keywords: requestRateKeys(d.choice) ?? d.keywords,
+  ...d, keywords: measurementKeys(d.choice, d.subject) ?? d.keywords,
 }));
 
 /** The sample decision that Lore "isn't sure about". */
@@ -166,7 +166,7 @@ export function checkPlan(plan: string, choices: Choices = {}): Finding[] {
     .map((s): Finding => {
       const choiceWords = new Set(s.decisions.flatMap((d) => d.keywords));
       // Words that name the subject itself, not one of its choices.
-      const naming = (WORDS[s.name] ?? []).filter((w) => !choiceWords.has(w));
+      const naming = (WORDS[s.name] ?? []).filter((w) => !choiceWords.has(w) && !w.startsWith('requests '));
       const picks = (x: string) => s.decisions.some((d) => mentionsAny(x, d.keywords, spellings));
       const own = statementsAbout(sentences, (x) => naming.some((w) => mentions(x, w)), picks);
       const follows = (d: Shown) => own.some((x) => usedWords(x, d.keywords, spellings).length > 0);

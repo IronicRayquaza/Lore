@@ -31,7 +31,7 @@ import { parseSourceAri } from '../ingest/aris';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { contentWords, sameSubjectName } from '../resolve/resolve';
 import { draftToStorage, pagePreviewId, pageVersionAsUser, postPageCommentAsUser, type PostPageComment } from './confluence';
-import { mentionsAny, requestRateKeys, statementsAbout, usedWords } from './plan-reading';
+import { measurementKeys, mentionsAny, statementsAbout, usedWords } from './plan-reading';
 import { kvsReviewLock, kvsReviewLog, type ReviewLock, type ReviewLog } from './review-log';
 import { committedView, disputeKey, finishReview, planReview } from './review-write';
 import { canSee, checkVisible, createUserCanView, seenAs, visibleOnly, type CanView } from './visibility';
@@ -136,9 +136,9 @@ export function subjectWords(s: Subject): string[] {
  * subject may fall back to all the choice's words; one that doesn't name it
  * may not.
  */
-function choiceKeys(d: Decision, subjectKeys: string[], named: boolean): string[] {
-  const rates = requestRateKeys(d.choice);
-  if (rates) return rates;
+function choiceKeys(d: Decision, subjectKeys: string[], named: boolean, subject: string): string[] {
+  const measures = measurementKeys(d.choice, subject);
+  if (measures) return measures;
   const keys = new Set(subjectKeys.map(singular));
   const all = choiceWords(d.choice);
   const own = all.filter((w) => telling(w) && !keys.has(singular(w)));
@@ -168,7 +168,7 @@ function readPlan(
   const words = subjectWords(subject);
   const names = [subject.canonicalName, ...subject.aliases];
   const spellings = named ? (w: string) => [w] : wordForms;
-  const keys = new Map(decisions.map((d) => [d.id, choiceKeys(d, words, named)]));
+  const keys = new Map(decisions.map((d) => [d.id, choiceKeys(d, words, named, subject.canonicalName)]));
   const picks = (s: string) => decisions.some((d) => mentionsAny(s, keys.get(d.id)!, spellings));
   const about = (s: string) => names.some((a) => mentions(s, a)) || words.some((w) => mentionsWord(s, w));
   const evidence: Evidence = { used: new Map(), naming: sentences.find(about) };
@@ -273,12 +273,14 @@ export const fromPage = (d: Decision, ari: string) => d.sources.some((s) => s.ar
 const MAX_UNNAMED = 15;
 
 type MapCorrection = { staleId: string; previewId?: string };
+export type MapReviewContext = { rivalId?: string | null; resume?: boolean; replaces?: string[] };
+type MapReview = ReviewDecisionInput & MapReviewContext;
 
 /** Internal Map helpers keep busy/stale outcomes out of the public contract. */
 export interface MapReviewActions {
   pageUpdateForMap(input: DraftPageUpdateInput & MapCorrection): Promise<DraftPageUpdateOutput & { previewId: string }>;
   unfinishedReviews(): Promise<{ subject: Subject; decision: Decision; verdict: 'confirm' | 'reject' }[]>;
-  reviewForMap(input: ReviewDecisionInput): Promise<Decision | null>;
+  reviewForMap(input: MapReview): Promise<Decision | null>;
 }
 type LedgerActions = PrecedentActions & MapReviewActions;
 
@@ -510,7 +512,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
         // A replaced choice the plan uses, by a word no current choice shares
         // (Postgres coming back as the current choice is not stale).
         const currentWords = new Set(
-          current.flatMap((d) => choiceKeys(d, subjectWords(subject), named)).map(singular),
+          current.flatMap((d) => choiceKeys(d, subjectWords(subject), named, subject.canonicalName)).map(singular),
         );
         const staleUse = decisions
           .filter((d) => d.validTo !== null)
@@ -712,21 +714,20 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
       return output('reviewDecision', { decision });
     },
 
-    reviewForMap(input) {
-      return review(ACTION_SCHEMAS.reviewDecision.input.parse(input), true);
+    reviewForMap({ rivalId, resume, replaces, ...input }) {
+      return review({ ...ACTION_SCHEMAS.reviewDecision.input.parse(input), rivalId, resume, replaces }, true);
     },
   };
 
-  async function review({ decisionId, verdict }: ReviewDecisionInput, fromMap: boolean) {
+  async function review({ decisionId, verdict, rivalId, resume, replaces }: MapReview, fromMap: boolean) {
     const reviewer = deps.reviewer;
     if (!reviewer) throw new Error('reviewDecision: no reviewer in the Forge context');
     const seen = await getDecision(decisionId);
-    const rival = await rivalOf(seen);
-    if (await hasHiddenRival(seen)) {
-      throw new Error('reviewDecision: the other side of this dispute is not visible to you');
-    }
     // Closing the rival changes rivalOf(). A retry must still take the same lock.
     const original = await reviewLog.pending(seen.subjectId);
+    if (resume !== undefined && resume !== !!original) return null;
+    const rival = original ? null : await reviewRival(seen, rivalId);
+    if (rival === undefined) return null;
     const lockKey = original?.lockKey ?? disputeKey(seen, rival);
     const token = await reviewLock.acquire(lockKey);
     if (token === null) {
@@ -735,6 +736,7 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
     }
     try {
       const pending = await reviewLog.pending(seen.subjectId);
+      if (!!original !== !!pending) return null;
       if (pending) {
         if (pending.lockKey !== lockKey || pending.decisionId !== decisionId || pending.verdict !== verdict) {
           throw new Error('reviewDecision: finish the pending review first');
@@ -744,27 +746,37 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
         // A historical log repair must not tell the Map the old winner stands today.
         return fromMap && saved.validTo !== null ? null : saved;
       }
-      return await settle(decisionId, rival?.id ?? null, verdict, reviewer);
+      return await settle(decisionId, rival?.id ?? null, verdict, reviewer, replaces);
     } finally {
       await reviewLock.release(lockKey, token);
     }
   }
 
-  /** A current decision on the other side of a contradiction that this viewer can't open. */
-  async function hasHiddenRival(decision: Decision): Promise<boolean> {
-    if (!isCurrent(decision)) return false;
+  /** null means a standalone proposal. undefined means the pair changed or was ambiguous. */
+  async function reviewRival(decision: Decision, expected?: string | null): Promise<Decision | null | undefined> {
+    if (!isCurrent(decision)) return undefined;
+    const rivals = new Map<string, Decision>();
     for (const e of await repo.edgesTouching([decision.id])) {
       if (e.type !== 'CONTRADICTS' || (e.fromId !== decision.id && e.toId !== decision.id)) continue;
       const other = await repo.getDecision(e.fromId === decision.id ? e.toId : e.fromId);
-      if (other && isCurrent(other) && !(await canSee(canView, other))) return true;
+      if (!other || !isCurrent(other)) continue;
+      if (!(await canSee(canView, other))) {
+        throw new Error('reviewDecision: the other side of this dispute is not visible to you');
+      }
+      rivals.set(other.id, other);
     }
-    return false;
+    if (expected != null) return rivals.get(expected);
+    if (!rivals.size) return null;
+    return expected === undefined && rivals.size === 1 ? [...rivals.values()][0] : undefined;
   }
 
   /** The review itself, run while holding the dispute's lock, on fresh reads. */
-  async function settle(decisionId: string, seenRivalId: string | null, verdict: 'confirm' | 'reject', reviewer: string) {
+  async function settle(
+    decisionId: string, seenRivalId: string | null, verdict: 'confirm' | 'reject', reviewer: string, expected?: string[],
+  ) {
     const decision = await getDecision(decisionId);
-    const rival = await rivalOf(decision);
+    const rival = await reviewRival(decision, seenRivalId);
+    if (rival === undefined) return null;
     // Decisions this one replaces that still stand: closed by a confirm.
     const replaces: Decision[] = [];
     for (const e of await repo.edgesTouching([decision.id])) {
@@ -778,8 +790,12 @@ function buildLedgerActions(repo: LedgerRepo, deps: LedgerActionDeps): LedgerAct
     const unfinished = verdict === 'confirm' && decision.status === 'confirmed' && replaces.length > 0;
     const waiting = isCurrent(decision) && (decision.status === 'proposed' || rival !== null || unfinished);
     // Changed since the reviewer saw it (settled, or a different dispute now): leave it.
-    if (!waiting || (rival?.id ?? null) !== seenRivalId) return null;
+    if (!waiting) return null;
     const closes = verdict === 'confirm' ? replaces : [];
+    if (verdict === 'confirm' && expected) {
+      const actual = new Set(closes.map((d) => d.id));
+      if (actual.size !== new Set(expected).size || expected.some((id) => !actual.has(id))) return null;
+    }
     // Every decision this review changes must be one this reviewer can open (Astra re-audit R02).
     for (const d of [...(rival ? [rival] : []), ...closes]) {
       if (!(await canSee(canView, d))) throw new Error('reviewDecision: a decision this review would change is not visible to you');

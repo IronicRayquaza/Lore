@@ -31,6 +31,8 @@ export interface ReviewEntry {
   after?: DecisionSnapshot[];
   /** Edges the review created. */
   edgesAdded: string[];
+  /** Already closed by a later, independently recorded decision. */
+  preservedIds?: string[];
 }
 
 /** One durable intent per subject. A retry uses the original actor, snapshots and edge ID. */
@@ -189,6 +191,7 @@ export async function undoReviews(repo: LedgerRepo, log: ReviewLog): Promise<{ u
   for (const entry of [...entries].reverse()) {
     for (const edgeId of entry.edgesAdded) await repo.deleteEdge(edgeId);
     for (const snap of entry.before) {
+      if (entry.preservedIds?.includes(snap.id)) continue;
       await repo.setStatus(snap.id, snap.status);
       await repo.setValidTo(snap.id, snap.validTo);
     }

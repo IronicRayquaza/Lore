@@ -52,6 +52,8 @@ export interface ReviewEntry {
   conflictsWith: Decision | null;
   /** Current decisions that confirming this one would replace. */
   replaces: Decision[];
+  /** Additional decisions closed by keeping the other side. */
+  rivalReplaces?: Decision[];
 }
 export interface ReviewQueue {
   /** Oldest first. */

@@ -4,7 +4,7 @@
 import type Resolver from '@forge/resolver';
 import { z } from 'zod';
 import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
-import { createLedgerActions, pageStates, type MapReviewActions } from '../actions';
+import { createLedgerActions, pageStates, type MapReviewActions, type MapReviewContext } from '../actions';
 import { pagePreviewId } from '../actions/confluence';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { SAMPLE, actions } from '../agent/actions';
@@ -86,17 +86,23 @@ export async function getReviewQueue(layer: ReviewLayer = actions): Promise<Revi
   const waiting = items.filter(({ subject, decision, conflictsWith }) => {
     if (resuming.has(subject.id)) return false;
     // When both sides of a contradiction wait, one entry settles both.
-    if (conflictsWith && queued.has(conflictsWith.id)) return false;
-    queued.add(decision.id);
+    const pair = JSON.stringify([decision.id, conflictsWith?.id].sort());
+    if (queued.has(pair)) return false;
+    queued.add(pair);
     return true;
   });
+  const histories = new Map<string, Promise<History>>();
   const entries = await Promise.all(
     waiting.map(async ({ subject, decision, conflictsWith }): Promise<ReviewEntry> => {
       const base = { subject: subject.canonicalName, decision, conflictsWith };
-      if (conflictsWith) return { ...base, replaces: [] };
-      const { decisions, edges } = await layer.getDecisionHistory({ subject: subject.canonicalName });
-      const older = new Set(edges.filter((e) => e.type === 'SUPERSEDES' && e.fromId === decision.id).map((e) => e.toId));
-      return { ...base, replaces: decisions.filter((d) => isCurrent(d) && older.has(d.id)) };
+      const history = histories.get(subject.id) ?? layer.getDecisionHistory({ subject: subject.canonicalName });
+      histories.set(subject.id, history);
+      const { decisions, edges } = await history;
+      const replaces = (id: string) => {
+        const older = new Set(edges.filter((e) => e.type === 'SUPERSEDES' && e.fromId === id).map((e) => e.toId));
+        return decisions.filter((d) => isCurrent(d) && older.has(d.id));
+      };
+      return { ...base, replaces: replaces(decision.id), rivalReplaces: conflictsWith ? replaces(conflictsWith.id) : [] };
     }),
   );
   const interrupted = pending.map(({ subject, decision, verdict }) => ({
@@ -111,15 +117,25 @@ export async function review(
   verdict: 'confirm' | 'reject',
   layer: ReviewLayer = actions,
   revisionsOf: LoadRevisions = loadRevisions,
+  { rivalId, resume, replaces }: MapReviewContext = {},
 ): Promise<ReviewOutcome | null> {
   const { items } = await layer.listReviewQueue({ limit: 100 });
-  const entry = items.find((i) => [i.decision.id, i.conflictsWith?.id].includes(decisionId));
-  const pending = entry ? undefined : (await layer.unfinishedReviews?.())?.find((p) => p.decision.id === decisionId);
-  const subject = (entry ?? pending)?.subject.canonicalName;
+  const pairs = new Map(items.flatMap(({ decision, conflictsWith, subject }) => {
+    if (decision.id === decisionId) return [[conflictsWith?.id ?? null, subject] as const];
+    if (conflictsWith?.id === decisionId) return [[decision.id, subject] as const];
+    return [];
+  }));
+  // An older caller may omit the pair only when there is a single answer.
+  if (rivalId === undefined && pairs.size > 1) return null;
+  const other = rivalId === undefined ? [...pairs.keys()][0] : rivalId;
+  const entry = !resume && other !== undefined ? pairs.get(other) : undefined;
+  const pending = entry || resume === false ? undefined
+    : (await layer.unfinishedReviews?.())?.find((p) => p.decision.id === decisionId && p.verdict === verdict);
+  const subject = (entry ?? pending?.subject)?.canonicalName;
   if (!subject) return null;
   const before = await layer.getDecisionHistory({ subject });
   const decision = layer.reviewForMap
-    ? await layer.reviewForMap({ decisionId, verdict })
+    ? await layer.reviewForMap({ decisionId, verdict, rivalId: other, resume, replaces })
     : (await layer.reviewDecision({ decisionId, verdict })).decision;
   if (!decision) return null;
   const after = await layer.getDecisionHistory({ subject });
@@ -166,7 +182,9 @@ export async function updatePage(
   return { draft: result.draft, posted: result.posted, commentUrl: result.commentUrl, previewId };
 }
 
-const ReviewPayload = z.object({ decisionId: Id, verdict: z.enum(['confirm', 'reject']) });
+const ReviewPayload = z.object({
+  decisionId: Id, verdict: z.enum(['confirm', 'reject']), rivalId: Id.nullable(), resume: z.boolean(), replaces: z.array(Id),
+});
 const PagePayload = z.object({
   subject: z.string().trim().min(1).max(255),
   decisionId: Id,
@@ -177,10 +195,10 @@ const PagePayload = z.object({
 export function defineReview(resolver: Resolver): void {
   resolver.define('getReviewQueue', () => getReviewQueue());
   resolver.define('reviewDecision', ({ payload, context }) => {
-    const { decisionId, verdict } = ReviewPayload.parse(payload);
+    const { decisionId, verdict, ...card } = ReviewPayload.parse(payload);
     // Astra R02: the reviewer is whoever Forge says made the request, never the payload.
     const layer = SAMPLE ? actions : createLedgerActions(undefined, { reviewer: context.accountId });
-    return review(decisionId, verdict, layer);
+    return review(decisionId, verdict, layer, loadRevisions, card);
   });
   resolver.define('draftPageUpdate', ({ payload }) => updatePage({ ...PagePayload.parse(payload), post: false }));
   resolver.define('postPageUpdate', ({ payload }) => updatePage({ ...PagePayload.parse(payload), post: true }));

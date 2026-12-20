@@ -161,7 +161,7 @@ function Settle({ choices, setChoices }: { choices: Choices; setChoices: (next: 
 
       <div className="gutter mt-10 grid gap-3 md:mt-14 md:grid-cols-2">
         {sides.map((d) => {
-          const lost = d.state === 'superseded';
+          const lost = d.state === 'superseded' || d.state === 'rejected';
           return (
             <div
               key={d.id}
@@ -197,7 +197,7 @@ function Settle({ choices, setChoices }: { choices: Choices; setChoices: (next: 
       <div className="gutter mt-6 flex min-h-8 flex-wrap items-baseline gap-x-6 gap-y-2" role="status">
         {settled && (
           <>
-            <p>You kept this decision. The other one is now marked as replaced.</p>
+            <p>You kept {sides.find((d) => d.state === 'current')?.choice}.</p>
             <a href="#check" className="link font-display font-medium">
               Check a plan against your choice
             </a>

@@ -37,11 +37,11 @@ function matches(d: Decision, snapshot: DecisionSnapshot): boolean {
 }
 
 /** Only a recorded successor can explain why a confirmed winner has since closed. */
-async function replacedSinceReview(repo: LedgerRepo, plan: PendingReview, winner: Decision) {
-  if (plan.verdict !== 'confirm' || winner.status !== 'confirmed' || !winner.validTo) return false;
+async function successorAfterReview(repo: LedgerRepo, plan: PendingReview, winner: Decision) {
+  if (plan.verdict !== 'confirm' || winner.status !== 'confirmed' || !winner.validTo) return null;
   const successor = await repo.supersededBy(winner.id);
   return successor?.subjectId === plan.subjectId && successor.status === 'confirmed' &&
-    successor.validFrom === winner.validTo && successor.validFrom >= winner.validFrom;
+    successor.validFrom === winner.validTo && successor.validFrom >= winner.validFrom ? successor : null;
 }
 
 /** SQL changes are provisional until the log is saved. Project the last
@@ -49,17 +49,26 @@ async function replacedSinceReview(repo: LedgerRepo, plan: PendingReview, winner
  * over a newer confirmed successor. Source visibility is still checked by the caller. */
 export async function committedView(repo: LedgerRepo, plans: PendingReview[]) {
   const before = new Map<string, DecisionSnapshot>();
+  const historical = new Map<string, { from: DecisionSnapshot; to: DecisionSnapshot }>();
   const hidden = new Set<string>();
   const winners = new Map((await repo.getDecisions(plans.map((p) => p.decisionId))).map((d) => [d.id, d]));
   for (const plan of plans) {
     const winner = winners.get(plan.decisionId);
-    if (winner && await replacedSinceReview(repo, plan, winner)) continue;
+    if (winner && await successorAfterReview(repo, plan, winner)) {
+      // A newer decision already ended the winner. Don't also approve an
+      // untouched predecessor while its original close is waiting for retry.
+      plan.before.forEach((from, i) => {
+        if (from.id !== winner.id) historical.set(from.id, { from, to: plan.after[i] });
+      });
+      continue;
+    }
     for (const snapshot of plan.before) before.set(snapshot.id, snapshot);
     for (const id of plan.edgesAdded) hidden.add(id);
   }
   return {
     decision(d: Decision): Decision {
-      const snapshot = before.get(d.id);
+      const change = historical.get(d.id);
+      const snapshot = change && matches(d, change.from) ? change.to : before.get(d.id);
       return snapshot ? { ...d, status: snapshot.status, validTo: snapshot.validTo } : d;
     },
     showEdge: (e: Edge) => !hidden.has(e.id),
@@ -85,25 +94,32 @@ async function ensureReviewEdge(repo: LedgerRepo, plan: PendingReview) {
 export async function finishReview(repo: LedgerRepo, log: ReviewLog, plan: PendingReview, canView: CanView) {
   const ids = plan.before.map((d) => d.id);
   const current = new Map((await repo.getDecisions(ids)).map((d) => [d.id, d]));
-  let replaced = false;
+  const winner = current.get(plan.decisionId);
+  const successor = winner && await successorAfterReview(repo, plan, winner);
+  const preserved = new Set<string>();
   for (const [i, before] of plan.before.entries()) {
     const d = current.get(before.id);
     if (!d || d.subjectId !== plan.subjectId || !(await canSee(canView, d))) {
       throw new Error('reviewDecision: a decision this review would change is not visible to you');
     }
     if (matches(d, before) || matches(d, plan.after[i])) continue;
-    if (d.id !== plan.decisionId || !(await replacedSinceReview(repo, plan, d))) {
-      throw new Error('reviewDecision: decision changed during review');
+    // The same confirmed successor may have closed both sides while the
+    // review was interrupted. Preserve those dates, including during undo.
+    if (successor && d.validTo === successor.validFrom &&
+        (d.id === plan.decisionId || (d.status === before.status && plan.after[i].validTo &&
+          (await repo.supersededBy(d.id))?.id === successor.id))) {
+      preserved.add(d.id);
+      continue;
     }
-    replaced = true;
+    throw new Error('reviewDecision: decision changed during review');
   }
-  if (replaced) {
-    // Only finish the historical link and log. Never reopen the winner.
-    const complete = plan.after.every((d) => d.id === plan.decisionId || matches(current.get(d.id)!, d));
-    if (!complete) throw new Error('reviewDecision: decision changed during review');
-    await ensureReviewEdge(repo, plan);
-    await log.append(plan);
-    return;
+  if (preserved.size) {
+    const skipEdge = plan.edgeTo && preserved.has(plan.edgeTo);
+    plan = {
+      ...plan, preservedIds: [...preserved],
+      after: plan.after.map((d) => preserved.has(d.id) ? { ...d, validTo: successor!.validFrom } : d),
+      ...(skipEdge ? { edgeTo: null, edgesAdded: [] } : {}),
+    };
   }
   // Confirm the replacement before closing its predecessor. Never leave a gap.
   for (const target of plan.after) {
