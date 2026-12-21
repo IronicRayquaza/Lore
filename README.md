@@ -141,7 +141,7 @@ CI runs the typecheck, lint, tests and eval on every push to main.
 
 | Path | What's there |
 | --- | --- |
-| `manifest.yml` | Forge modules and scopes. Module keys still say `precedent-*`, the app's first name, because renaming a key breaks installed sites. |
+| `manifest.yml` | Forge modules and scopes. Some module keys keep the app's original working name, because renaming a key breaks installed sites (see below). |
 | `packages/schema` | zod contract shared by every part: decisions, links, action inputs and outputs |
 | `src/ingest` | product events, backfill, the queue consumer and pipeline |
 | `src/extract` | prefilter, LLM extraction, token budget |
@@ -156,12 +156,12 @@ CI runs the typecheck, lint, tests and eval on every push to main.
 | `seed` | Lumen Market demo data, expected answers, eval |
 | `test` | vitest suites |
 
-### Why "Precedent" still appears
+### Older names in the code
 
-Lore was called Precedent during the first days of the build. The old name is kept in exactly two places, on purpose:
+A few identifiers keep the app's original working name from the first days of the build. They stay on purpose:
 
-- **Forge module keys** in `manifest.yml` (`precedent-llm`, `precedent-agent`, `precedent-skill`, `precedent-mcp`). Forge identifies a module by its key, so renaming one would break sites that already have Lore installed. Users never see these keys.
-- **The old demo marker** in `seed/content.ts`. Demo spaces and projects made before the rename carry the text "Demo data made by the Precedent seed script.", and Lore still recognises it so it never mistakes that demo content for a site's own.
+- **Some Forge module keys** in `manifest.yml` (the LLM, Rovo agent, Rovo skill and MCP modules). Forge identifies a module by its key, so renaming one would break sites that already have Lore installed. Users never see these keys.
+- **An older demo marker** in `seed/content.ts`. Demo spaces and projects made before the rename carry the old marker text, and Lore still recognises it so it never mistakes that demo content for a site's own.
 
 Everything else, including the app name, package name, code and docs, says Lore.
 
