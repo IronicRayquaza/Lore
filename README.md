@@ -156,6 +156,15 @@ CI runs the typecheck, lint, tests and eval on every push to main.
 | `seed` | Lumen Market demo data, expected answers, eval |
 | `test` | vitest suites |
 
+### Why "Precedent" still appears
+
+Lore was called Precedent during the first days of the build. The old name is kept in exactly two places, on purpose:
+
+- **Forge module keys** in `manifest.yml` (`precedent-llm`, `precedent-agent`, `precedent-skill`, `precedent-mcp`). Forge identifies a module by its key, so renaming one would break sites that already have Lore installed. Users never see these keys.
+- **The old demo marker** in `seed/content.ts`. Demo spaces and projects made before the rename carry the text "Demo data made by the Precedent seed script.", and Lore still recognises it so it never mistakes that demo content for a site's own.
+
+Everything else, including the app name, package name, code and docs, says Lore.
+
 ## Team
 
 Satyam Singh and Pratham Singh, for Codegeist 2026. Lumen Market and everyone in it are made up. Lore is not an Atlassian product.
