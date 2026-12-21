@@ -54,7 +54,7 @@ export const graphAsUser: GraphRequest = async (query, variables) => {
 export const PAGE_WORK_ITEMS_CYPHER =
   'MATCH (page:ConfluencePage {ari: $id})-[:content_entity_links_entity]->(item:JiraWorkItem) RETURN item';
 
-const PAGE_WORK_ITEMS = `query precedent_pageWorkItems($queryKey: String!, $queryParams: CypherRequestParams) {
+const PAGE_WORK_ITEMS = `query lore_pageWorkItems($queryKey: String!, $queryParams: CypherRequestParams) {
   customQuery(queryKey: $queryKey, queryParams: $queryParams, first: ${WORK_ITEMS_FIRST + 1}) {
     edges { node { columns { key value { __typename
       ... on CypherQueryResultNode { id data { __typename ... on JiraWorkItem { id key summary webUrl } } }
@@ -62,12 +62,12 @@ const PAGE_WORK_ITEMS = `query precedent_pageWorkItems($queryKey: String!, $quer
   }
 }`;
 
-const PAGE_PEOPLE = `query precedent_pagePeople($id: ID!) {
+const PAGE_PEOPLE = `query lore_pagePeople($id: ID!) {
   owners: confluencePageOwners(id: $id, first: ${PEOPLE_FIRST + 1}) { edges { node { __typename ... on AtlassianUser { id name } } } }
   contributors: confluencePageContributors(id: $id, first: ${PEOPLE_FIRST + 1}) { edges { node { __typename ... on AtlassianUser { id name } } } }
 }`;
 
-const USER_TEAMS = `query precedent_userTeams($userId: ID!) {
+const USER_TEAMS = `query lore_userTeams($userId: ID!) {
   atlassianUserInTeams(userId: $userId, first: ${TEAMS_FIRST + 1}) { edges { node { __typename ... on AtlassianTeam { id displayName profileUrl } } } }
 }`;
 

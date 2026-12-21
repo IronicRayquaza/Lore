@@ -3,14 +3,14 @@
 // replaced decision. The rules themselves live in the action layer (T21).
 import type Resolver from '@forge/resolver';
 import { z } from 'zod';
-import { Id, isCurrent, type Decision, type Edge, type PrecedentActions } from '../../packages/schema';
+import { Id, isCurrent, type Decision, type Edge, type LoreActions } from '../../packages/schema';
 import { createLedgerActions, pageStates, type MapReviewActions, type MapReviewContext } from '../actions';
 import { pagePreviewId } from '../actions/confluence';
 import { LedgerRepo, type PageRevision } from '../ledger/repo';
 import { SAMPLE, actions } from '../agent/actions';
 import type { PageUpdate, ReviewEntry, ReviewOutcome, ReviewQueue, StalePage } from './map-types';
 
-type ReviewLayer = PrecedentActions & Partial<MapReviewActions>;
+type ReviewLayer = LoreActions & Partial<MapReviewActions>;
 type History = { decisions: Decision[]; edges: Edge[] };
 
 /** The latest version Lore read of each page, by page ARI (re-audit R05). */

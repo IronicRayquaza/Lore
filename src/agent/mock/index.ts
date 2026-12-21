@@ -12,7 +12,7 @@ import {
   type ActionName,
   type Decision,
   type DecisionState,
-  type PrecedentActions,
+  type LoreActions,
   type Subject,
 } from '../../../packages/schema';
 import { MOCK_LEDGER, type MockLedger } from './fixtures';
@@ -25,7 +25,7 @@ export interface MockOptions {
   now?: () => Date;
 }
 
-type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
+type Outputs = { [K in ActionName]: Awaited<ReturnType<LoreActions[K]>> };
 
 const newestFirst = (a: Decision, b: Decision) => Date.parse(b.validFrom) - Date.parse(a.validFrom);
 const latest = (times: string[]) =>
@@ -43,7 +43,7 @@ function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
 }
 
 /** A fresh mock with its own copy of the data. */
-export function createMockActions(options: MockOptions = {}): PrecedentActions {
+export function createMockActions(options: MockOptions = {}): LoreActions {
   const ledger = structuredClone(options.ledger ?? MOCK_LEDGER);
   for (const d of ledger.decisions) {
     const measures = measurementKeys(d.choice, subjectOf(d).canonicalName);

@@ -22,7 +22,7 @@ import {
   type DraftPageUpdateInput,
   type DraftPageUpdateOutput,
   type Edge,
-  type PrecedentActions,
+  type LoreActions,
   type ReviewDecisionInput,
   type Subject,
 } from '../../packages/schema';
@@ -54,7 +54,7 @@ export interface LedgerActionDeps {
   reviewer?: string;
 }
 
-type Outputs = { [K in ActionName]: Awaited<ReturnType<PrecedentActions[K]>> };
+type Outputs = { [K in ActionName]: Awaited<ReturnType<LoreActions[K]>> };
 
 function output<K extends ActionName>(name: K, value: Outputs[K]): Outputs[K] {
   return ACTION_SCHEMAS[name].output.parse(value) as Outputs[K];
@@ -282,7 +282,7 @@ export interface MapReviewActions {
   unfinishedReviews(): Promise<{ subject: Subject; decision: Decision; verdict: 'confirm' | 'reject' }[]>;
   reviewForMap(input: MapReview): Promise<Decision | null>;
 }
-type LedgerActions = PrecedentActions & MapReviewActions;
+type LedgerActions = LoreActions & MapReviewActions;
 
 /**
  * The action layer. Surfaces create it once per module, and Forge reuses warm

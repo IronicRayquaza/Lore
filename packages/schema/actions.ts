@@ -200,7 +200,7 @@ export type ReviewDecisionOutput = z.infer<typeof ReviewDecisionOutput>;
 // ---- The action layer ----
 
 /** Implemented for real in src/actions (T15) and by the mock ledger (T11). */
-export interface PrecedentActions {
+export interface LoreActions {
   getCurrentDecision(input: GetCurrentDecisionInput): Promise<GetCurrentDecisionOutput>;
   getDecisionHistory(input: GetDecisionHistoryInput): Promise<GetDecisionHistoryOutput>;
   checkConflicts(input: CheckConflictsInput): Promise<CheckConflictsOutput>;
@@ -212,7 +212,7 @@ export interface PrecedentActions {
   reviewDecision(input: ReviewDecisionInput): Promise<ReviewDecisionOutput>;
 }
 
-export type ActionName = keyof PrecedentActions;
+export type ActionName = keyof LoreActions;
 
 /** Runtime schemas per action, for validating at the edges (resolvers, agent, MCP). */
 export const ACTION_SCHEMAS = {
